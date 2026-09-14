@@ -1,245 +1,69 @@
-import { useState, useEffect } from 'react';
-import { useAuth } from '../context/AuthContext';
-import { useSocket } from '../context/SocketContext';
-import axios from 'axios';
-import toast from 'react-hot-toast';
+import { useEffect } from 'react';
+import api from '../api/axios';
+import { useChatStore } from '../stores/chatStore';
+import { useSocketEvents } from '../hooks/useSocketEvents';
+import { Sidebar } from '../components/chat/Sidebar';
+import { ChatHeader } from '../components/chat/ChatHeader';
+import { MessageList } from '../components/chat/MessageList';
+import { MessageInput } from '../components/chat/MessageInput';
 
 export const Chat = () => {
-    // ===== STATE MANAGEMENT =====
-    const { user, token } = useAuth(); // Get current logged-in user & auth token
-    const { socket, isConnected } = useSocket(); // Socket.IO connection status
-    const [conversations, setConversations] = useState([]); // List of all conversations
-    const [selectedConv, setSelectedConv] = useState(null); // Currently selected conversation
-    const [messages, setMessages] = useState([]); // Messages in selected conversation
-    const [messageInput, setMessageInput] = useState(''); // Input field value
-    const [loading, setLoading] = useState(false); // Loading state for send button
+  // Initialize socket listeners
+  useSocketEvents();
+  
+  const { setConversations, selectedConv, setMessages } = useChatStore();
 
-    // ===== FETCH ALL CONVERSATIONS ON MOUNT =====
-    useEffect(() => {
-        const fetchConversations = async () => {
-            try {
-                const res = await axios.get(
-                    `${import.meta.env.VITE_API_URL}/api/message/conversations`,
-                    { headers: { Authorization: `Bearer ${token}` } }
-                );
-                setConversations(res.data.conversations);
-            } catch (error) {
-                // 🔧 FIX #4: Better error logging
-                console.error('Fetch conversations error:', error.response?.data || error.message);
-                toast.error('Failed to load conversations');
-            }
-        };
-        fetchConversations();
-    }, [token]);
-
-    // ===== FETCH MESSAGES WHEN CONVERSATION CHANGES =====
-    useEffect(() => {
-        if (!selectedConv) return;
-
-        const fetchMessages = async () => {
-            try {
-                const res = await axios.get(
-                    `${import.meta.env.VITE_API_URL}/api/message/conversation/${selectedConv._id}`,
-                    { headers: { Authorization: `Bearer ${token}` } }
-                );
-                setMessages(res.data.messages);
-            } catch (error) {
-                // 🔧 FIX #4: Better error logging
-                console.error('Fetch messages error:', error.response?.data || error.message);
-                toast.error('Failed to load messages');
-            }
-        };
-        fetchMessages();
-    }, [selectedConv, token]);
-
-    // ===== SOCKET: LISTEN FOR INCOMING MESSAGES =====
-    // 🔧 FIX #2: Use named handler function for safe cleanup
-    useEffect(() => {
-        if (!socket || !selectedConv) return;
-
-        const handleMessageReceive = (message) => {
-            // Only add if message belongs to current conversation
-            if (message.conversationId === selectedConv._id) {
-                // 🔧 FIX #3: Avoid duplicates by checking if message already exists
-                setMessages((prev) => {
-                    const exists = prev.some((m) => m._id === message._id);
-                    return exists ? prev : [...prev, message];
-                });
-            }
-        };
-
-        socket.on('message:receive', handleMessageReceive);
-
-        // 🔧 FIX #2: Remove ONLY this specific listener, not all listeners
-        return () => {
-            socket.off('message:receive', handleMessageReceive);
-        };
-    }, [socket, selectedConv]);
-
-    // ===== SEND MESSAGE =====
-    const handleSendMessage = async (e) => {
-        e.preventDefault();
-        if (!messageInput.trim() || !selectedConv) return;
-
-        try {
-            setLoading(true);
-
-            // 🔧 FIX #1: Get the OTHER participant (not yourself)
-            const otherParticipant = selectedConv.participants.find(
-                (p) => p._id !== user._id
-            );
-
-            if (!otherParticipant) {
-                toast.error('Conversation participant not found');
-                return;
-            }
-
-            const res = await axios.post(
-                `${import.meta.env.VITE_API_URL}/api/message/send`,
-                {
-                    receiverId: otherParticipant._id,
-                    content: messageInput,
-                    conversationId: selectedConv._id,
-                },
-                { headers: { Authorization: `Bearer ${token}` } }
-            );
-
-            // 🔧 FIX #3: Add message with unique ID to prevent duplicates
-            const sentMessage = res.data.message;
-            setMessages((prev) => {
-                const exists = prev.some((m) => m._id === sentMessage._id);
-                return exists ? prev : [...prev, sentMessage];
-            });
-
-            setMessageInput('');
-
-            // Emit via socket (optional: backend should do this)
-            if (socket) {
-                socket.emit('message:send', sentMessage);
-            }
-        } catch (error) {
-            // 🔧 FIX #4: Better error logging with actual error details
-            console.error('Send message error:', error.response?.data || error.message);
-            toast.error(
-                error.response?.data?.message || 'Failed to send message'
-            );
-        } finally {
-            setLoading(false);
-        }
+  // Load conversations on mount
+  useEffect(() => {
+    const fetchConversations = async () => {
+      try {
+        const res = await api.get('/api/message/conversations');
+        setConversations(res.data.conversations);
+      } catch (error) {
+        console.error('Failed to load conversations:', error);
+      }
     };
+    fetchConversations();
+  }, [setConversations]);
 
-    // ===== RENDER UI =====
-    return (
-        <div className="flex h-screen bg-gray-100">
-            {/* ===== LEFT SIDEBAR: CONVERSATION LIST ===== */}
-            <div className="w-1/4 bg-white border-r">
-                <div className="p-4">
-                    <h2 className="text-xl font-bold">Conversations</h2>
-                </div>
-                <div className="overflow-y-auto">
-                    {conversations.map((conv) => {
-                        // 🔧 FIX #1: Get OTHER participant name correctly
-                        const otherParticipant = conv.participants.find(
-                            (p) => p._id !== user?._id
-                        );
+  // Load messages when conversation changes
+  useEffect(() => {
+    if (!selectedConv) return;
+    
+    const fetchMessages = async () => {
+      try {
+        const res = await api.get(`/api/message/conversation/${selectedConv._id}`);
+        setMessages(res.data.messages);
+      } catch (error) {
+        console.error('Failed to load messages:', error);
+      }
+    };
+    fetchMessages();
+  }, [selectedConv, setMessages]);
 
-                        return (
-                            <div
-                                key={conv._id}
-                                onClick={() => setSelectedConv(conv)}
-                                className={`p-4 cursor-pointer border-b hover:bg-gray-50 ${
-                                    selectedConv?._id === conv._id ? 'bg-blue-50' : ''
-                                }`}
-                            >
-                                {/* Display OTHER user's name, not your own */}
-                                <p className="font-semibold">
-                                    {otherParticipant?.firstName} {otherParticipant?.lastName}
-                                </p>
-                                {/* Show last message preview */}
-                                <p className="text-sm text-gray-500 truncate">
-                                    {conv.lastMessage?.content || 'No messages yet'}
-                                </p>
-                            </div>
-                        );
-                    })}
-                </div>
+  return (
+    <div className="flex h-screen bg-[var(--bg-deep)] overflow-hidden font-sans">
+      <Sidebar />
+      
+      <div className="flex-1 flex flex-col min-w-0 bg-[var(--bg-deep)] relative">
+        {selectedConv ? (
+          <>
+            <ChatHeader />
+            <MessageList />
+            <MessageInput />
+          </>
+        ) : (
+          <div className="flex-1 flex flex-col items-center justify-center text-[var(--text-muted)] p-8 text-center bg-[var(--bg-deep)]">
+            <div className="w-24 h-24 mb-6 rounded-full bg-[var(--bg-surface)] flex items-center justify-center shadow-inner">
+              <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-[var(--primary)] opacity-80">
+                <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
+              </svg>
             </div>
-
-            {/* ===== RIGHT SIDE: CHAT AREA ===== */}
-            <div className="flex-1 flex flex-col">
-                {selectedConv ? (
-                    <>
-                        {/* ===== CHAT HEADER ===== */}
-                        <div className="bg-white border-b p-4">
-                            {/* 🔧 FIX #1: Display OTHER participant's name */}
-                            <h3 className="font-bold">
-                                {selectedConv.participants.find((p) => p._id !== user?._id)
-                                    ?.firstName}{' '}
-                                {selectedConv.participants.find((p) => p._id !== user?._id)
-                                    ?.lastName}
-                            </h3>
-                            {/* Show online/offline status */}
-                            <p className="text-sm text-gray-500">
-                                {isConnected ? '🟢 Online' : '🔴 Offline'}
-                            </p>
-                        </div>
-
-                        {/* ===== MESSAGES DISPLAY ===== */}
-                        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-                            {messages.map((msg) => (
-                                <div
-                                    key={msg._id}
-                                    className={`flex ${
-                                        msg.senderId._id === user?._id ? 'justify-end' : 'justify-start'
-                                    }`}
-                                >
-                                    {/* Message bubble: blue if you sent it, gray if received */}
-                                    <div
-                                        className={`max-w-xs px-4 py-2 rounded-lg ${
-                                            msg.senderId._id === user?._id
-                                                ? 'bg-blue-500 text-white'
-                                                : 'bg-gray-300 text-black'
-                                            }`}
-                                    >
-                                        <p>{msg.content}</p>
-                                        {/* Show timestamp */}
-                                        <p className="text-xs mt-1 opacity-70">
-                                            {new Date(msg.createdAt).toLocaleTimeString()}
-                                        </p>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-
-                        {/* ===== MESSAGE INPUT FORM ===== */}
-                        <form
-                            onSubmit={handleSendMessage}
-                            className="bg-white border-t p-4 flex gap-2"
-                        >
-                            <input
-                                type="text"
-                                value={messageInput}
-                                onChange={(e) => setMessageInput(e.target.value)}
-                                placeholder="Type a message..."
-                                className="flex-1 px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                disabled={loading}
-                            />
-                            <button
-                                type="submit"
-                                disabled={loading || !messageInput.trim()}
-                                className="bg-blue-500 text-white px-6 py-2 rounded-lg hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed"
-                            >
-                                {loading ? '📤 Sending...' : '📤 Send'}
-                            </button>
-                        </form>
-                    </>
-                ) : (
-                    /* Show this when no conversation selected */
-                    <div className="flex items-center justify-center h-full text-gray-500">
-                        👈 Select a conversation to start chatting
-                    </div>
-                )}
-            </div>
-        </div>
-    );
+            <h2 className="text-2xl font-bold text-[var(--text-primary)] mb-2">Welcome to ChatFlow</h2>
+            <p className="max-w-md">Select a conversation from the sidebar to start messaging, or click the + button to start a new chat with a friend.</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 };

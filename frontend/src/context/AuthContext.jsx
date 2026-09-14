@@ -73,8 +73,39 @@ export const AuthProvider = ({ children  }) => {
     setUser(null);
   };
 
+  const forgotPassword = async (email) => {
+    try {
+      await api.post('/api/auth/forgot-password', { email });
+      return { success: true };
+    } catch (error) {
+      return { success: false, message: error.response?.data?.message || 'Failed to send reset link' };
+    }
+  };
+
+  const resetPassword = async (token, password, confirmPassword) => {
+    try {
+      await api.post('/api/auth/reset-password', { token, password, confirmPassword });
+      return { success: true };
+    } catch (error) {
+      return { success: false, message: error.response?.data?.message || 'Failed to reset password' };
+    }
+  };
+
+  const verifyEmailToken = async (verificationToken) => {
+    try {
+      const res = await api.get(`/api/auth/verify-email?token=${verificationToken}`);
+      return { success: true, message: res.data.message };
+    } catch (error) {
+      return { success: false, message: error.response?.data?.message || 'Verification failed.' };
+    }
+  };
+
   return (
-    <AuthContext.Provider value={{ user, token, loading, register, login, logout }}>
+    <AuthContext.Provider value={{ 
+      user, token, loading, 
+      register, login, logout, 
+      forgotPassword, resetPassword, verifyEmailToken 
+    }}>
       {children}
     </AuthContext.Provider>
   );
