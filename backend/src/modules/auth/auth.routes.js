@@ -1,3 +1,5 @@
+// Authentication Router
+
 import express from "express";
 import {
   register,
@@ -8,8 +10,7 @@ import {
   forgotPassword,
   resetPassword,
   googleAuth,
-} from "../controllers/authController.js";
-
+} from "./auth.controller.js";
 import {
   validateRegister,
   validateLogin,
@@ -18,21 +19,18 @@ import {
   validateForgotPassword,
   validateResetPassword,
   validateGoogleAuth,
-} from "../middleware/validator.js";
-
-import { authMiddleware } from "../middleware/authMiddleware.js";
-import { authLimiter } from "../middleware/rateLimiter.js";
+} from "../../shared/middleware/validator.js";
+import { authMiddleware } from "../../shared/middleware/authMiddleware.js";
+import { authLimiter } from "../../shared/middleware/rateLimiter.js";
 
 const router = express.Router();
 
-// Public auth routes (rate-limited)
 router.post("/register", authLimiter, validateRegister, register);
 router.post("/login", authLimiter, validateLogin, login);
 router.post("/google", authLimiter, validateGoogleAuth, googleAuth);
 router.post("/forgot-password", authLimiter, validateForgotPassword, forgotPassword);
 router.post("/reset-password", authLimiter, validateResetPassword, resetPassword);
 
-// Email verification
 router.get("/verify-email", validateEmailVerification, verifyEmail);
 router.post(
   "/resend-verification",
@@ -41,7 +39,6 @@ router.post(
   resendVerification
 );
 
-// Protected
 router.post("/logout", authMiddleware, logout);
 
 export default router;

@@ -1,22 +1,29 @@
+// Authentication Domain Service
+// Encapsulates user registration, login, email verification, password reset, and Google OAuth.
+
 import {
   ERROR_MESSAGES,
   HTTP_STATUS,
   SUCCESS_MESSAGES,
-} from "../config/constants.js";
-import User from "../models/User.js";
-import { AppError } from "../middleware/errorHandler.js";
+} from "../../config/constants.js";
+import User from "../users/user.model.js";
+import { AppError } from "../../shared/middleware/errorHandler.js";
 import {
   generateAccessToken,
   generateVerificationToken,
   generateResetToken,
   verifyToken,
-} from "../utils/tokenUtil.js";
-import { comparePasswords } from "../utils/hashUtil.js";
-import { sendVerificationEmail, sendResetEmail } from "./emailService.js";
-import logger from "../utils/logger.js";
+} from "../../shared/utils/tokenUtil.js";
+import { comparePasswords } from "../../shared/utils/hashUtil.js";
+import { sendVerificationEmail, sendResetEmail } from "../../infra/email.js";
+import logger from "../../infra/logger.js";
 
 /**
- * Verify a Google ID token via Google's tokeninfo endpoint.
+ * Verifies a Google ID token via Google's `tokeninfo` endpoint and validates audience
+ * and email verification claims.
+ *
+ * @param {string} googleToken - OAuth2 ID token supplied by client.
+ * @returns {Promise<Record<string, any>>} Verified Google identity payload.
  */
 async function verifyGoogleToken(googleToken) {
   const clientId = process.env.GOOGLE_CLIENT_ID;
@@ -53,6 +60,12 @@ async function verifyGoogleToken(googleToken) {
   return payload;
 }
 
+/**
+ * Generates a collision-free username from an email local-part or display name.
+ *
+ * @param {string} baseName - Seed username string.
+ * @returns {Promise<string>} Unique username.
+ */
 async function generateUniqueUsername(baseName) {
   const sanitized =
     (baseName || "user")
@@ -68,6 +81,12 @@ async function generateUniqueUsername(baseName) {
   return `${candidate.slice(0, 24)}_${suffix}`;
 }
 
+/**
+ * Registers a local user account and dispatches an email verification link.
+ *
+ * @param {{ email: string, username: string, password: string, firstName: string, lastName: string }} payload
+ * @returns {Promise<{ message: string }>}
+ */
 export const registerUser = async ({
   email,
   username,
@@ -100,6 +119,12 @@ export const registerUser = async ({
   return { message: SUCCESS_MESSAGES.REGISTRATION_SUCCESS };
 };
 
+/**
+ * Authenticates a local user by email/password and returns an access JWT + public profile.
+ *
+ * @param {{ email: string, password: string }} credentials
+ * @returns {Promise<{ token: string, user: Record<string, any> }>}
+ */
 export const loginUser = async ({ email, password }) => {
   const user = await User.findOne({ email }).select("+password");
 
@@ -131,6 +156,12 @@ export const loginUser = async ({ email, password }) => {
   return { token, user: user.getPublicProfile() };
 };
 
+/**
+ * Verifies a user's email verification JWT (`type: "verification"`) and activates the account.
+ *
+ * @param {string} token - Verification JWT.
+ * @returns {Promise<{ message: string }>}
+ */
 export const verifyEmailToken = async (token) => {
   const decoded = verifyToken(token, "verification");
 
@@ -151,6 +182,12 @@ export const verifyEmailToken = async (token) => {
   return { message: SUCCESS_MESSAGES.EMAIL_VERIFIED };
 };
 
+/**
+ * Re-sends an email verification link for unverified local accounts.
+ *
+ * @param {string} email - Registered user email.
+ * @returns {Promise<{ message: string }>}
+ */
 export const resendVerificationEmail = async (email) => {
   const user = await User.findOne({ email });
   if (!user) {
@@ -167,10 +204,15 @@ export const resendVerificationEmail = async (email) => {
   return { message: SUCCESS_MESSAGES.RESEND_VERIFICATION_SUCCESS };
 };
 
+/**
+ * Initiates password reset flow without revealing whether the target email exists.
+ *
+ * @param {string} email - User email address.
+ * @returns {Promise<{ message: string }>}
+ */
 export const requestPasswordReset = async (email) => {
   const user = await User.findOne({ email });
   if (!user) {
-    // Avoid email enumeration
     return { message: SUCCESS_MESSAGES.PASSWORD_RESET_EMAIL_SENT };
   }
 
@@ -180,6 +222,13 @@ export const requestPasswordReset = async (email) => {
   return { message: SUCCESS_MESSAGES.PASSWORD_RESET_EMAIL_SENT };
 };
 
+/**
+ * Resets a user's password using a single-use `reset` JWT and invalidates prior reset tokens
+ * via `passwordChangedAt`.
+ *
+ * @param {{ token: string, newPassword: string, confirmPassword: string }} payload
+ * @returns {Promise<{ message: string }>}
+ */
 export const resetUserPassword = async ({ token, newPassword, confirmPassword }) => {
   if (newPassword !== confirmPassword) {
     throw new AppError(ERROR_MESSAGES.PASSWORDS_DO_NOT_MATCH, HTTP_STATUS.BAD_REQUEST);
@@ -205,6 +254,12 @@ export const resetUserPassword = async ({ token, newPassword, confirmPassword })
   return { message: SUCCESS_MESSAGES.PASSWORD_RESET_SUCCESS };
 };
 
+/**
+ * Authenticates or provisions a user via verified Google OAuth ID token.
+ *
+ * @param {string} googleToken - Google ID token.
+ * @returns {Promise<{ token: string, user: Record<string, any> }>}
+ */
 export const authenticateWithGoogle = async (googleToken) => {
   const payload = await verifyGoogleToken(googleToken);
 

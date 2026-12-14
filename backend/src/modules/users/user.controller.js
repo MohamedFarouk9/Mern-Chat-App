@@ -1,12 +1,27 @@
-import { ERROR_MESSAGES, HTTP_STATUS, SOCKET_EVENTS } from "../config/constants.js";
-import User from "../models/User.js";
-import Notification from "../models/Notification.js";
-import { emitToUser } from "../socket/index.js";
+// Users & Social Graph Controller
 
+import { ERROR_MESSAGES, HTTP_STATUS, SOCKET_EVENTS } from "../../config/constants.js";
+import User from "./user.model.js";
+import Notification from "../notifications/notification.model.js";
+import { emitToUser } from "../../gateway/socketGateway.js";
+import { CACHE_KEYS, del as cacheDel } from "../../infra/cache.js";
+
+/**
+ * Escapes regex metacharacters to prevent ReDoS on user-supplied search strings.
+ * @param {string} value - Raw search input.
+ * @returns {string} Escaped regex pattern.
+ */
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/**
+ * Detects MongoDB standalone-node transaction errors (code 20 / IllegalOperation)
+ * so friend-acceptance can safely fall back to atomic `$addToSet` operations.
+ *
+ * @param {any} error - Thrown Mongoose/MongoDB error.
+ * @returns {boolean}
+ */
 function isStandaloneTransactionError(error) {
   return (
     error?.code === 20 ||
@@ -15,9 +30,7 @@ function isStandaloneTransactionError(error) {
   );
 }
 
-/* --------------------------------------------------------------------------
-   get profile (own or another user's public profile)
-   ------------------------------------------------------------------------- */
+/** Handles GET /api/user/profile. */
 export const getProfile = async (req, res, next) => {
   try {
     const targetId = req.params.userId || req.user.userId;
@@ -42,9 +55,7 @@ export const getProfile = async (req, res, next) => {
   }
 };
 
-/* --------------------------------------------------------------------------
-   update profile
-   ------------------------------------------------------------------------- */
+/** Handles PUT /api/user/profile. */
 export const updateProfile = async (req, res, next) => {
   try {
     const { firstName, lastName, bio, profileImage } = req.body;
@@ -72,16 +83,14 @@ export const updateProfile = async (req, res, next) => {
   }
 };
 
-/* --------------------------------------------------------------------------
-   search users (ReDoS-safe, excludes self & users who blocked current user)
-   ------------------------------------------------------------------------- */
+/** Handles GET /api/user/search using Express 5 `req.validatedQuery`. */
 export const searchUsers = async (req, res, next) => {
   try {
     const { query, limit = 10, page = 1 } = req.validatedQuery || req.query;
     const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 50);
     const safePage = Math.max(parseInt(page, 10) || 1, 1);
     const skip = (safePage - 1) * safeLimit;
-    const safePattern = escapeRegex(query.trim());
+    const safePattern = escapeRegex(String(query).trim());
 
     const users = await User.find({
       _id: { $ne: req.user.userId },
@@ -95,7 +104,8 @@ export const searchUsers = async (req, res, next) => {
     })
       .select("username firstName lastName profileImage status")
       .limit(safeLimit)
-      .skip(skip);
+      .skip(skip)
+      .lean();
 
     return res.json({ success: true, users, page: safePage, limit: safeLimit });
   } catch (error) {
@@ -103,15 +113,12 @@ export const searchUsers = async (req, res, next) => {
   }
 };
 
-/* --------------------------------------------------------------------------
-   get friends list
-   ------------------------------------------------------------------------- */
+/** Handles GET /api/user/friends. */
 export const getFriends = async (req, res, next) => {
   try {
-    const user = await User.findById(req.user.userId).populate(
-      "friends",
-      "username firstName lastName profileImage status lastSeen"
-    );
+    const user = await User.findById(req.user.userId)
+      .populate("friends", "username firstName lastName profileImage status lastSeen")
+      .lean();
     if (!user) {
       return res
         .status(HTTP_STATUS.NOT_FOUND)
@@ -124,9 +131,7 @@ export const getFriends = async (req, res, next) => {
   }
 };
 
-/* --------------------------------------------------------------------------
-   send friend request
-   ------------------------------------------------------------------------- */
+/** Handles POST /api/user/friend-request/:userId. */
 export const sendFriendRequest = async (req, res, next) => {
   try {
     const { userId } = req.params;
@@ -194,9 +199,7 @@ export const sendFriendRequest = async (req, res, next) => {
   }
 };
 
-/* --------------------------------------------------------------------------
-   respond to friend request (accept/decline)
-   ------------------------------------------------------------------------- */
+/** Handles PUT /api/user/friend-request/:requestId (accept/decline + scoped-presence cache invalidation). */
 export const respondToFriendRequest = async (req, res, next) => {
   try {
     const { requestId } = req.params;
@@ -258,7 +261,7 @@ export const respondToFriendRequest = async (req, res, next) => {
       try {
         await session.abortTransaction();
       } catch {
-        // Ignore abort error if transaction never started on standalone MongoDB
+        // Standalone MongoDB fallback below
       }
 
       if (isStandaloneTransactionError(txError)) {
@@ -279,15 +282,18 @@ export const respondToFriendRequest = async (req, res, next) => {
       session.endSession();
     }
 
+    await cacheDel(
+      CACHE_KEYS.userContacts(user._id.toString()),
+      CACHE_KEYS.userContacts(notification.senderId.toString())
+    );
+
     return res.json({ success: true, message: "Friend request accepted" });
   } catch (error) {
     next(error);
   }
 };
 
-/* --------------------------------------------------------------------------
-   block user
-   ------------------------------------------------------------------------- */
+/** Handles POST /api/user/block/:userId. */
 export const blockUser = async (req, res, next) => {
   try {
     const { userId } = req.params;
@@ -308,15 +314,18 @@ export const blockUser = async (req, res, next) => {
     user.blockedUsers.push(userId);
     await user.save();
 
+    await cacheDel(
+      CACHE_KEYS.userContacts(req.user.userId),
+      CACHE_KEYS.userContacts(userId)
+    );
+
     return res.json({ success: true, message: "User blocked successfully" });
   } catch (error) {
     next(error);
   }
 };
 
-/* --------------------------------------------------------------------------
-   unblock user
-   ------------------------------------------------------------------------- */
+/** Handles DELETE /api/user/block/:userId. */
 export const unblockUser = async (req, res, next) => {
   try {
     const { userId } = req.params;
@@ -324,6 +333,11 @@ export const unblockUser = async (req, res, next) => {
     await User.findByIdAndUpdate(req.user.userId, {
       $pull: { blockedUsers: userId },
     });
+
+    await cacheDel(
+      CACHE_KEYS.userContacts(req.user.userId),
+      CACHE_KEYS.userContacts(userId)
+    );
 
     return res.json({ success: true, message: "User unblocked successfully" });
   } catch (error) {
