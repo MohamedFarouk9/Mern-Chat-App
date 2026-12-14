@@ -11,8 +11,11 @@ import {
   Radio,
   Plus,
   Keyboard,
+  Code2,
 } from 'lucide-react';
+import toast from 'react-hot-toast';
 import { useShallow } from 'zustand/react/shallow';
+import { buildWidgetEmbedSnippet } from '../../core/widget/widgetBridge';
 import { useUiStore } from '../../stores/uiStore';
 import { useChatStore } from '../../stores/chatStore';
 import { useGuildStore } from '../../stores/guildStore';
@@ -146,6 +149,17 @@ export const CommandPalette = () => {
         label: 'View Keyboard Shortcuts (Ctrl+/)',
         icon: Keyboard,
         action: () => toggleShortcutsModal(),
+      },
+      {
+        id: 'cmd-embed-sdk',
+        group: 'Actions',
+        label: 'Copy Embeddable Widget <script> Snippet',
+        icon: Code2,
+        action: () => {
+          const snippet = buildWidgetEmbedSnippet();
+          navigator.clipboard?.writeText(snippet).catch(() => {});
+          toast.success('Copied PulseMesh Widget SDK <script> snippet!');
+        },
       }
     );
 

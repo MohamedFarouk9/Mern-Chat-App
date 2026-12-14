@@ -9,10 +9,12 @@ import {
   X,
   Users,
   Link2,
+  Code2,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useGuildStore } from '../../stores/guildStore';
 import { useUiStore } from '../../stores/uiStore';
+import { buildWidgetEmbedSnippet } from '../../core/widget/widgetBridge';
 import { UserVoiceDock } from '../layout/UserVoiceDock';
 import { cn } from '../../core/utils/cn';
 
@@ -85,6 +87,20 @@ export const GuildChannelSidebar = () => {
     }
   };
 
+  const handleCopyEmbedSnippet = async () => {
+    const targetChannelId = selectedChannelId || 'pulsemesh-live-stage';
+    const snippet = buildWidgetEmbedSnippet({
+      widgetKey: targetChannelId,
+      title: activeGuild.name,
+    });
+    try {
+      await navigator.clipboard?.writeText(snippet);
+      toast.success('Embeddable <script> Widget SDK snippet copied!');
+    } catch {
+      toast.success('Embed snippet ready in Widget SDK docs');
+    }
+  };
+
   return (
     <>
       {mobileSidebarOpen && (
@@ -113,6 +129,14 @@ export const GuildChannelSidebar = () => {
             </p>
           </div>
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={handleCopyEmbedSnippet}
+              title="Copy Embeddable Widget <script> SDK"
+              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <Code2 size={16} />
+            </button>
             <button
               type="button"
               onClick={handleCopyInvite}

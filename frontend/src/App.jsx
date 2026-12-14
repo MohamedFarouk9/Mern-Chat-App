@@ -26,6 +26,9 @@ const VerifyEmail = lazy(() =>
 const Chat = lazy(() =>
   import('./pages/Chat').then((m) => ({ default: m.Chat }))
 );
+const EmbedWidget = lazy(() =>
+  import('./pages/EmbedWidget').then((m) => ({ default: m.EmbedWidget }))
+);
 const NotFound = lazy(() =>
   import('./pages/NotFound').then((m) => ({ default: m.NotFound }))
 );
@@ -76,6 +79,7 @@ export default function App() {
                   <Route path="/forgot-password" element={<ForgotPassword />} />
                   <Route path="/reset-password" element={<ResetPassword />} />
                   <Route path="/verify-email" element={<VerifyEmail />} />
+                  <Route path="/embed" element={<EmbedWidget />} />
                   <Route
                     path="/chat"
                     element={
