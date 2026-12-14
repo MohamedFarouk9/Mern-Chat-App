@@ -1,10 +1,16 @@
-import { HTTP_STATUS } from "../config/constants.js";
-import Notification from "../models/Notification.js";
-import { getPagination } from "../utils/paginationHelper.js";
+// Notification HTTP Controller
 
-/* --------------------------------------------------------------------------
-   get notifications for user (paginated, sorted by newest)
-   ------------------------------------------------------------------------- */
+import { HTTP_STATUS } from "../../config/constants.js";
+import Notification from "./notification.model.js";
+import { getPagination } from "../../shared/utils/paginationHelper.js";
+
+/**
+ * Fetches paginated notifications and unread count for the authenticated user.
+ *
+ * @param {import("express").Request & { user?: any }} req
+ * @param {import("express").Response} res
+ * @param {import("express").NextFunction} next
+ */
 export const getNotifications = async (req, res, next) => {
   try {
     const { skip, limit, page } = getPagination(req.query.page, req.query.limit);
@@ -31,9 +37,13 @@ export const getNotifications = async (req, res, next) => {
   }
 };
 
-/* --------------------------------------------------------------------------
-   mark single notification as read
-   ------------------------------------------------------------------------- */
+/**
+ * Marks a single notification owned by the authenticated user as read.
+ *
+ * @param {import("express").Request & { user?: any }} req
+ * @param {import("express").Response} res
+ * @param {import("express").NextFunction} next
+ */
 export const markAsRead = async (req, res, next) => {
   try {
     const { notificationId } = req.params;
@@ -54,9 +64,13 @@ export const markAsRead = async (req, res, next) => {
   }
 };
 
-/* --------------------------------------------------------------------------
-   mark all notifications as read
-   ------------------------------------------------------------------------- */
+/**
+ * Marks all unread notifications for the authenticated user as read.
+ *
+ * @param {import("express").Request & { user?: any }} req
+ * @param {import("express").Response} res
+ * @param {import("express").NextFunction} next
+ */
 export const markAllAsRead = async (req, res, next) => {
   try {
     await Notification.updateMany(
@@ -72,9 +86,13 @@ export const markAllAsRead = async (req, res, next) => {
   }
 };
 
-/* --------------------------------------------------------------------------
-   delete notification
-   ------------------------------------------------------------------------- */
+/**
+ * Hard-deletes a notification owned by the authenticated user.
+ *
+ * @param {import("express").Request & { user?: any }} req
+ * @param {import("express").Response} res
+ * @param {import("express").NextFunction} next
+ */
 export const deleteNotification = async (req, res, next) => {
   try {
     const { notificationId } = req.params;

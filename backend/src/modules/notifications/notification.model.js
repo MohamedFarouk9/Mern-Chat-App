@@ -1,3 +1,6 @@
+// Notification Mongoose Model
+// Persists message, friend-request, and system alerts with unread compound indexing.
+
 import mongoose from "mongoose";
 
 const notificationSchema = new mongoose.Schema(

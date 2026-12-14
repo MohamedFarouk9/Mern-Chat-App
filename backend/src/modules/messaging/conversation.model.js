@@ -1,13 +1,12 @@
-// Conversation Model Schema
-// Represents a chat conversation between two users (or group in future)
-// Uses deterministic directKey for unique 1-on-1 conversations
+// Conversation Mongoose Model
+// Uses a deterministic sorted `directKey` with a partial unique index to guarantee
+// exactly one 1-on-1 conversation per user pair without breaking multi-conversation support.
 
 import mongoose from "mongoose";
-import logger from "../utils/logger.js";
+import logger from "../../infra/logger.js";
 
 const conversationSchema = new mongoose.Schema(
   {
-    // Participants in conversation
     participants: [
       {
         type: mongoose.Schema.Types.ObjectId,
@@ -15,62 +14,44 @@ const conversationSchema = new mongoose.Schema(
         required: true,
       },
     ],
-
-    // Deterministic sorted key "<userId1>:<userId2>" for 1-on-1 direct chats
     directKey: {
       type: String,
       default: undefined,
     },
-
-    // Reference to last message
     lastMessage: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Message",
       default: null,
     },
-
-    // Last message timestamp (for sorting conversations)
     lastMessageTime: {
       type: Date,
       default: Date.now,
     },
-
-    // Conversation name (for group chats)
     name: {
       type: String,
       default: null,
     },
-
-    // Conversation avatar (for group chats)
     avatar: {
       type: String,
       default: null,
     },
-
-    // Conversation type
     type: {
       type: String,
       enum: ["direct", "group"],
       default: "direct",
     },
-
-    // Muted conversations (user won't get notifications)
     mutedBy: [
       {
         type: mongoose.Schema.Types.ObjectId,
         ref: "User",
       },
     ],
-
-    // Archived conversations
     archivedBy: [
       {
         type: mongoose.Schema.Types.ObjectId,
         ref: "User",
       },
     ],
-
-    // Conversation metadata
     metadata: {
       messageCount: {
         type: Number,
@@ -87,7 +68,6 @@ const conversationSchema = new mongoose.Schema(
   }
 );
 
-// Partial unique index on directKey (only applies to direct chats where directKey is a string)
 conversationSchema.index(
   { directKey: 1 },
   {
@@ -97,11 +77,9 @@ conversationSchema.index(
   }
 );
 
-// Compound index for user conversations sorted by latest message
 conversationSchema.index({ participants: 1, lastMessageTime: -1 });
 conversationSchema.index({ lastMessageTime: -1 });
 
-// Pre-validate: Ensure direct chat participants are sorted and directKey is computed
 conversationSchema.pre("validate", function (next) {
   try {
     if (this.type === "direct" && this.participants.length === 2) {
@@ -116,7 +94,13 @@ conversationSchema.pre("validate", function (next) {
   }
 });
 
-// Static method: Atomically find or create conversation between two users
+/**
+ * Atomically finds or creates a 1-on-1 direct conversation between two users.
+ *
+ * @param {string | import("mongoose").Types.ObjectId} userId1 - First user ID.
+ * @param {string | import("mongoose").Types.ObjectId} userId2 - Second user ID.
+ * @returns {Promise<import("mongoose").Document>} Conversation document.
+ */
 conversationSchema.statics.findOrCreateConversation = async function (
   userId1,
   userId2
@@ -150,7 +134,6 @@ conversationSchema.statics.findOrCreateConversation = async function (
 
     return conversation;
   } catch (error) {
-    // Handle rare race condition on upsert if another request inserted simultaneously
     if (error.code === 11000) {
       const sorted = [userId1.toString(), userId2.toString()].sort((a, b) =>
         a.localeCompare(b)
@@ -164,7 +147,12 @@ conversationSchema.statics.findOrCreateConversation = async function (
   }
 };
 
-// Static method: Get all conversations for user (excluding archived)
+/**
+ * Queries all active (non-archived) conversations for `userId` ordered by latest message.
+ *
+ * @param {string | import("mongoose").Types.ObjectId} userId - User ID.
+ * @returns {import("mongoose").Query<any, any>}
+ */
 conversationSchema.statics.getUserConversations = function (userId) {
   return this.find({
     participants: userId,
@@ -175,7 +163,6 @@ conversationSchema.statics.getUserConversations = function (userId) {
     .sort({ lastMessageTime: -1 });
 };
 
-// Method: Toggle mute for user
 conversationSchema.methods.toggleMute = function (userId) {
   const index = this.mutedBy.findIndex((id) => id.toString() === userId.toString());
   if (index > -1) {
@@ -186,7 +173,6 @@ conversationSchema.methods.toggleMute = function (userId) {
   return this.save();
 };
 
-// Method: Toggle archive for user
 conversationSchema.methods.toggleArchive = function (userId) {
   const index = this.archivedBy.findIndex((id) => id.toString() === userId.toString());
   if (index > -1) {
@@ -197,17 +183,14 @@ conversationSchema.methods.toggleArchive = function (userId) {
   return this.save();
 };
 
-// Method: Check if conversation is muted for user
 conversationSchema.methods.isMutedFor = function (userId) {
   return this.mutedBy.some((id) => id.toString() === userId.toString());
 };
 
-// Method: Check if conversation is archived for user
 conversationSchema.methods.isArchivedFor = function (userId) {
   return this.archivedBy.some((id) => id.toString() === userId.toString());
 };
 
-// Method: Get other participant for 1-on-1 chat
 conversationSchema.methods.getOtherParticipant = function (userId) {
   if (this.type !== "direct") {
     return null;

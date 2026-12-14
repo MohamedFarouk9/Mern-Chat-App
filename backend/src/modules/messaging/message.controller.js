@@ -1,6 +1,9 @@
-import { HTTP_STATUS } from "../config/constants.js";
-import * as messageService from "../services/messageService.js";
+// Messaging HTTP Controller (Thin adapter delegating to message.service.js)
 
+import { HTTP_STATUS } from "../../config/constants.js";
+import * as messageService from "./message.service.js";
+
+/** Handles GET /api/message/conversations. */
 export const getConversations = async (req, res, next) => {
   try {
     const conversations = await messageService.getUserConversations(req.user.userId);
@@ -10,6 +13,7 @@ export const getConversations = async (req, res, next) => {
   }
 };
 
+/** Handles GET /api/message/conversation/:conversationId. */
 export const getConversation = async (req, res, next) => {
   try {
     const { conversationId } = req.params;
@@ -28,6 +32,7 @@ export const getConversation = async (req, res, next) => {
   }
 };
 
+/** Handles POST /api/message/send. */
 export const sendMessage = async (req, res, next) => {
   try {
     const io = req.app.get("io");
@@ -43,6 +48,7 @@ export const sendMessage = async (req, res, next) => {
   }
 };
 
+/** Handles PUT /api/message/:messageId. */
 export const editMessage = async (req, res, next) => {
   try {
     const io = req.app.get("io");
@@ -59,6 +65,7 @@ export const editMessage = async (req, res, next) => {
   }
 };
 
+/** Handles DELETE /api/message/:messageId. */
 export const deleteMessage = async (req, res, next) => {
   try {
     const io = req.app.get("io");
@@ -74,6 +81,7 @@ export const deleteMessage = async (req, res, next) => {
   }
 };
 
+/** Handles PUT /api/message/:messageId/read. */
 export const markAsRead = async (req, res, next) => {
   try {
     const io = req.app.get("io");
@@ -89,6 +97,7 @@ export const markAsRead = async (req, res, next) => {
   }
 };
 
+/** Handles PUT /api/message/conversation/:conversationId/read. */
 export const markConversationAsRead = async (req, res, next) => {
   try {
     const io = req.app.get("io");
@@ -108,6 +117,7 @@ export const markConversationAsRead = async (req, res, next) => {
   }
 };
 
+/** Handles POST /api/message/:messageId/reaction. */
 export const addReaction = async (req, res, next) => {
   try {
     const io = req.app.get("io");
@@ -125,6 +135,7 @@ export const addReaction = async (req, res, next) => {
   }
 };
 
+/** Handles DELETE /api/message/:messageId/reaction. */
 export const removeReaction = async (req, res, next) => {
   try {
     const io = req.app.get("io");

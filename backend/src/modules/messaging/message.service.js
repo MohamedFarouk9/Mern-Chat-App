@@ -1,16 +1,27 @@
+// Messaging Domain Service
+// Handles conversations, cursor-paginated messages, Redis Cache-Aside invalidation,
+// block validation, and real-time Socket.IO room broadcasts.
+
 import {
   ERROR_MESSAGES,
   HTTP_STATUS,
   MESSAGE_STATUSES,
   SOCKET_EVENTS,
-} from "../config/constants.js";
-import Conversation from "../models/Conversation.js";
-import Message from "../models/Message.js";
-import User from "../models/User.js";
-import { AppError } from "../middleware/errorHandler.js";
-import { createMessageNotification } from "../utils/notificationHelper.js";
-import { emitToUser } from "../socket/index.js";
+} from "../../config/constants.js";
+import Conversation from "./conversation.model.js";
+import Message from "./message.model.js";
+import User from "../users/user.model.js";
+import { AppError } from "../../shared/middleware/errorHandler.js";
+import { createMessageNotification } from "../notifications/notification.helper.js";
+import { emitToUser } from "../../gateway/socketGateway.js";
+import { CACHE_KEYS, del as cacheDel, getOrSet } from "../../infra/cache.js";
 
+/**
+ * Strips content and media URLs from soft-deleted messages before sending to clients.
+ *
+ * @param {import("mongoose").Document | Record<string, any>} msg - Mongoose doc or plain object.
+ * @returns {Record<string, any>} Sanitized message payload.
+ */
 function sanitizeMessage(msg) {
   const obj = msg.toObject ? msg.toObject() : { ...msg };
   if (obj.isDeleted) {
@@ -21,17 +32,33 @@ function sanitizeMessage(msg) {
   return obj;
 }
 
+/**
+ * Retrieves active conversations for `userId` using Redis Cache-Aside (30s TTL)
+ * and lean queries to protect MongoDB under high sidebar-reload concurrency.
+ *
+ * @param {string} userId - Authenticated MongoDB user ID.
+ * @returns {Promise<Array<Record<string, any>>>}
+ */
 export const getUserConversations = async (userId) => {
-  return Conversation.getUserConversations(userId);
+  return getOrSet(CACHE_KEYS.userConversations(userId), 30, async () => {
+    return Conversation.getUserConversations(userId).lean();
+  });
 };
 
+/**
+ * Fetches cursor-paginated messages for a conversation after verifying membership.
+ * Queries `limit + 1` rows to compute `hasMore` & `nextCursor` in a single round-trip.
+ *
+ * @param {{ conversationId: string, userId: string, limit?: number | string, before?: string }} params
+ * @returns {Promise<{ conversation: any, messages: Array<Record<string, any>>, pagination: { limit: number, hasMore: boolean, nextCursor: Date | null } }>}
+ */
 export const getConversationMessages = async ({
   conversationId,
   userId,
   limit = 50,
   before,
 }) => {
-  const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 100);
+  const safeLimit = Math.min(Math.max(parseInt(String(limit), 10) || 50, 1), 100);
 
   const conversation = await Conversation.findById(conversationId).populate(
     "participants",
@@ -45,6 +72,7 @@ export const getConversationMessages = async ({
     throw new AppError(ERROR_MESSAGES.CONVERSATION_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
   }
 
+  /** @type {Record<string, any>} */
   const query = { conversationId };
   if (before) {
     const beforeDate = new Date(before);
@@ -75,6 +103,23 @@ export const getConversationMessages = async ({
   };
 };
 
+/**
+ * Persists a message, updates conversation metadata atomically, invalidates Redis caches,
+ * and broadcasts `message:receive` + `notification:new` across user device rooms.
+ *
+ * @param {object} params
+ * @param {string} params.senderId
+ * @param {string} [params.receiverId]
+ * @param {string} [params.conversationId]
+ * @param {string} [params.content=""]
+ * @param {string} [params.messageType="text"]
+ * @param {string | null} [params.imageUrl=null]
+ * @param {string | null} [params.fileUrl=null]
+ * @param {object} [params.fileMetadata]
+ * @param {string | null} [params.replyTo=null]
+ * @param {import("socket.io").Server | null} [params.io=null]
+ * @returns {Promise<Record<string, any>>}
+ */
 export const createAndSendMessage = async ({
   senderId,
   receiverId,
@@ -89,6 +134,7 @@ export const createAndSendMessage = async ({
 }) => {
   let conversation = null;
   let targetReceiverId = receiverId;
+  let isNewConversation = false;
 
   if (conversationId) {
     conversation = await Conversation.findById(conversationId);
@@ -141,6 +187,7 @@ export const createAndSendMessage = async ({
       senderId,
       targetReceiverId
     );
+    isNewConversation = true;
   }
 
   const message = await Message.create({
@@ -161,6 +208,18 @@ export const createAndSendMessage = async ({
     $inc: { "metadata.messageCount": 1 },
   });
 
+  const keysToInvalidate = [
+    CACHE_KEYS.userConversations(senderId),
+    CACHE_KEYS.userConversations(targetReceiverId),
+  ];
+  if (isNewConversation) {
+    keysToInvalidate.push(
+      CACHE_KEYS.userContacts(senderId),
+      CACHE_KEYS.userContacts(targetReceiverId)
+    );
+  }
+  await cacheDel(...keysToInvalidate);
+
   await message.populate("senderId", "username firstName lastName profileImage");
   if (message.replyTo) {
     await message.populate("replyTo", "content senderId messageType isDeleted");
@@ -168,13 +227,11 @@ export const createAndSendMessage = async ({
 
   const payload = sanitizeMessage(message);
 
-  // Real-time delivery to receiver and sender's other tabs/devices
   if (io) {
     emitToUser(io, targetReceiverId, SOCKET_EVENTS.MESSAGE_RECEIVE, payload);
     emitToUser(io, senderId, SOCKET_EVENTS.MESSAGE_RECEIVE, payload);
   }
 
-  // Create notification unless receiver muted the conversation
   if (!conversation.isMutedFor(targetReceiverId)) {
     const notification = await createMessageNotification(
       targetReceiverId,
@@ -193,6 +250,12 @@ export const createAndSendMessage = async ({
   return payload;
 };
 
+/**
+ * Edits a non-deleted message owned by `userId` and emits `message:edited`.
+ *
+ * @param {{ messageId: string, userId: string, content: string, io?: import("socket.io").Server | null }} params
+ * @returns {Promise<Record<string, any>>}
+ */
 export const editUserMessage = async ({ messageId, userId, content, io = null }) => {
   const message = await Message.findById(messageId);
   if (!message || message.senderId.toString() !== userId.toString()) {
@@ -209,6 +272,11 @@ export const editUserMessage = async ({ messageId, userId, content, io = null })
   await message.save();
   await message.populate("senderId", "username firstName lastName profileImage");
 
+  await cacheDel(
+    CACHE_KEYS.userConversations(message.senderId._id || message.senderId),
+    CACHE_KEYS.userConversations(message.receiverId)
+  );
+
   const payload = sanitizeMessage(message);
 
   if (io) {
@@ -219,6 +287,12 @@ export const editUserMessage = async ({ messageId, userId, content, io = null })
   return payload;
 };
 
+/**
+ * Soft-deletes a message owned by `userId` and emits `message:deleted`.
+ *
+ * @param {{ messageId: string, userId: string, io?: import("socket.io").Server | null }} params
+ * @returns {Promise<{ messageId: any, conversationId: any }>}
+ */
 export const softDeleteMessage = async ({ messageId, userId, io = null }) => {
   const message = await Message.findById(messageId);
   if (!message || message.senderId.toString() !== userId.toString()) {
@@ -227,6 +301,11 @@ export const softDeleteMessage = async ({ messageId, userId, io = null }) => {
 
   message.isDeleted = true;
   await message.save();
+
+  await cacheDel(
+    CACHE_KEYS.userConversations(message.senderId),
+    CACHE_KEYS.userConversations(message.receiverId)
+  );
 
   if (io) {
     const eventData = {
@@ -240,6 +319,12 @@ export const softDeleteMessage = async ({ messageId, userId, io = null }) => {
   return { messageId: message._id, conversationId: message.conversationId };
 };
 
+/**
+ * Marks a single received message as read and notifies the sender.
+ *
+ * @param {{ messageId: string, userId: string, io?: import("socket.io").Server | null }} params
+ * @returns {Promise<import("mongoose").Document>}
+ */
 export const markMessageAsRead = async ({ messageId, userId, io = null }) => {
   const message = await Message.findById(messageId);
   if (!message || message.receiverId.toString() !== userId.toString()) {
@@ -259,6 +344,12 @@ export const markMessageAsRead = async ({ messageId, userId, io = null }) => {
   return message;
 };
 
+/**
+ * Marks all unread messages addressed to `userId` in a conversation as read.
+ *
+ * @param {{ conversationId: string, userId: string, io?: import("socket.io").Server | null }} params
+ * @returns {Promise<{ modifiedCount: number, readAt: Date }>}
+ */
 export const markConversationMessagesAsRead = async ({
   conversationId,
   userId,
@@ -301,6 +392,12 @@ export const markConversationMessagesAsRead = async ({
   return { modifiedCount: result.modifiedCount, readAt };
 };
 
+/**
+ * Adds or removes an emoji reaction after verifying conversation participation (blocks IDOR).
+ *
+ * @param {{ messageId: string, userId: string, emoji: string, action: "add" | "remove", io?: import("socket.io").Server | null }} params
+ * @returns {Promise<Array<{ userId: any, emoji: string }>>}
+ */
 export const toggleMessageReaction = async ({
   messageId,
   userId,
@@ -313,7 +410,6 @@ export const toggleMessageReaction = async ({
     throw new AppError("Message not found", HTTP_STATUS.NOT_FOUND);
   }
 
-  // Verify user is a participant (prevents IDOR)
   const isParticipant =
     message.senderId.toString() === userId.toString() ||
     message.receiverId.toString() === userId.toString();

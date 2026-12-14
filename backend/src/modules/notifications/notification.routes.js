@@ -1,18 +1,18 @@
+// Notifications Router
+
 import express from "express";
-import { authMiddleware } from "../middleware/authMiddleware.js";
+import { authMiddleware } from "../../shared/middleware/authMiddleware.js";
 import {
   getNotifications,
   markAsRead,
   markAllAsRead,
   deleteNotification,
-} from "../controllers/notificationController.js";
+} from "./notification.controller.js";
 
 const router = express.Router();
 
-// All routes require authentication
 router.use(authMiddleware);
 
-// Notification routes (static /read-all before dynamic /:notificationId/read)
 router.get("/", getNotifications);
 router.put("/read-all", markAllAsRead);
 router.put("/:notificationId/read", markAsRead);
