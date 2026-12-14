@@ -26,6 +26,9 @@ const VerifyEmail = lazy(() =>
 const Chat = lazy(() =>
   import('./pages/Chat').then((m) => ({ default: m.Chat }))
 );
+const NotFound = lazy(() =>
+  import('./pages/NotFound').then((m) => ({ default: m.NotFound }))
+);
 
 /**
  * Shared TanStack QueryClient configured to skip automatic retries
@@ -82,6 +85,7 @@ export default function App() {
                     }
                   />
                   <Route path="/" element={<Navigate to="/chat" replace />} />
+                  <Route path="*" element={<NotFound />} />
                 </Routes>
               </Suspense>
               <Toaster

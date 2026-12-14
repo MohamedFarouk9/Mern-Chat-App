@@ -1,14 +1,18 @@
+import { useEffect, useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
-import { X, ShieldBan, Users } from 'lucide-react';
+import { X, ShieldBan, ShieldCheck, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../context/AuthContext';
 import { useChatStore } from '../../stores/chatStore';
 import { useUiStore } from '../../stores/uiStore';
 import * as socialApi from '../../services/api/socialApi';
+import { UserAvatar } from '../common/UserAvatar';
 
 /**
  * Right-hand Contact Info Drawer showing profile details, mutual friends,
- * and quick moderation actions (block user).
+ * and bidirectional Block / Unblock moderation actions.
+ *
+ * @returns {import('react').ReactElement | null}
  */
 export const ContactInfoDrawer = () => {
   const { user } = useAuth();
@@ -23,6 +27,19 @@ export const ContactInfoDrawer = () => {
     draftRecipient ||
     selectedConv?.participants?.find((p) => p._id !== user?._id);
 
+  const [isBlocked, setIsBlocked] = useState(false);
+
+  useEffect(() => {
+    if (!other?._id) {
+      setIsBlocked(false);
+      return;
+    }
+    const blockedList = user?.blockedUsers || [];
+    setIsBlocked(
+      blockedList.some((id) => (id?._id || id)?.toString() === other._id)
+    );
+  }, [other?._id, user?.blockedUsers]);
+
   const mutualQuery = useQuery({
     queryKey: ['mutual-friends', other?._id],
     queryFn: () => socialApi.getMutualFriends(other._id),
@@ -31,16 +48,29 @@ export const ContactInfoDrawer = () => {
 
   const blockMutation = useMutation({
     mutationFn: () => socialApi.blockUser(other._id),
-    onSuccess: () => toast.success('User blocked'),
+    onSuccess: () => {
+      setIsBlocked(true);
+      toast.success('User blocked');
+    },
     onError: (err) =>
       toast.error(err?.response?.data?.message || 'Block action failed'),
+  });
+
+  const unblockMutation = useMutation({
+    mutationFn: () => socialApi.unblockUser(other._id),
+    onSuccess: () => {
+      setIsBlocked(false);
+      toast.success('User unblocked');
+    },
+    onError: (err) =>
+      toast.error(err?.response?.data?.message || 'Unblock action failed'),
   });
 
   if (!contactDrawerOpen || !other) return null;
 
   const isOnline =
     onlineUsers.includes(other._id) || other.status === 'online';
-  const initials = `${other.firstName?.[0] || ''}${other.lastName?.[0] || ''}`.toUpperCase();
+  const mutating = blockMutation.isPending || unblockMutation.isPending;
 
   return (
     <aside className="w-72 shrink-0 h-full bg-[var(--bg-surface)] border-l border-[var(--border)] flex flex-col z-20 animate-fade-in">
@@ -58,18 +88,15 @@ export const ContactInfoDrawer = () => {
       </div>
 
       <div className="flex-1 overflow-y-auto p-5 space-y-6">
-        <div className="text-center">
-          {other.profileImage ? (
-            <img
-              src={other.profileImage}
-              alt={other.username}
-              className="w-20 h-20 rounded-full object-cover mx-auto mb-3 border-2 border-[var(--border)]"
-            />
-          ) : (
-            <div className="w-20 h-20 rounded-full bg-[var(--primary)] text-white font-bold text-xl flex items-center justify-center mx-auto mb-3">
-              {initials}
-            </div>
-          )}
+        <div className="text-center flex flex-col items-center">
+          <UserAvatar
+            src={other.profileImage}
+            firstName={other.firstName}
+            lastName={other.lastName}
+            username={other.username}
+            size="xl"
+            className="mb-3"
+          />
           <h4 className="font-bold text-base text-[var(--text-primary)]">
             {other.firstName} {other.lastName}
           </h4>
@@ -106,15 +133,27 @@ export const ContactInfoDrawer = () => {
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => blockMutation.mutate()}
-          disabled={blockMutation.isPending}
-          className="w-full py-2.5 px-4 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-        >
-          <ShieldBan size={15} />
-          Block @{other.username}
-        </button>
+        {isBlocked ? (
+          <button
+            type="button"
+            onClick={() => unblockMutation.mutate()}
+            disabled={mutating}
+            className="w-full py-2.5 px-4 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          >
+            <ShieldCheck size={15} />
+            Unblock @{other.username}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => blockMutation.mutate()}
+            disabled={mutating}
+            className="w-full py-2.5 px-4 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          >
+            <ShieldBan size={15} />
+            Block @{other.username}
+          </button>
+        )}
       </div>
     </aside>
   );
