@@ -1,13 +1,20 @@
-// Singleton Pattern Implementation
-// Ensures only ONE MongoDB connection exists throughout app lifetime
-// Configures pooling, timeouts, and clean shutdown
+// Singleton MongoDB Connection Pool Manager
+// Ensures a single pooled Mongoose connection per Node instance, cleans up legacy indexes,
+// and exposes health/shutdown primitives.
 
 import mongoose from "mongoose";
-import logger from "../utils/logger.js";
+import logger from "./logger.js";
 
 let isConnected = false;
 let listenersAttached = false;
 
+/**
+ * Connects to MongoDB using connection pooling configured for concurrent workloads.
+ * Reuses an existing active connection if already established.
+ *
+ * @throws {Error} If MONGO_URI is missing or initial connection fails.
+ * @returns {Promise<import("mongoose").Mongoose | import("mongoose").Connection>}
+ */
 const connectDB = async () => {
   if (isConnected && mongoose.connection.readyState === 1) {
     logger.info("Using existing MongoDB connection");
@@ -56,7 +63,10 @@ const connectDB = async () => {
 };
 
 /**
- * Drops the legacy broken unique multikey index on conversations.participants if present.
+ * Drops the legacy broken multikey unique index on `conversations.participants` if present.
+ * Safely ignores IndexNotFound (27) and NamespaceNotFound (26) errors.
+ *
+ * @returns {Promise<void>}
  */
 export const dropStaleConversationIndex = async () => {
   try {
@@ -66,14 +76,44 @@ export const dropStaleConversationIndex = async () => {
       .dropIndex("unique_participants_direct_chat");
     logger.info("Dropped legacy unique_participants_direct_chat index");
   } catch (error) {
-    // 27 = IndexNotFound, 26 = NamespaceNotFound
-    if (error.code === 27 || error.code === 26 || /index not found|ns not found/i.test(error.message)) {
+    if (
+      error.code === 27 ||
+      error.code === 26 ||
+      /index not found|ns not found/i.test(error.message)
+    ) {
       return;
     }
-    logger.warn("Could not drop legacy conversation index", { message: error.message });
+    logger.warn("Could not drop legacy conversation index", {
+      message: error.message,
+    });
   }
 };
 
+/**
+ * Reports current MongoDB readiness state for `/api/ready` and `/metrics`.
+ *
+ * @returns {{ connected: boolean, readyState: number, stateLabel: string }}
+ */
+export const getMongoStatus = () => {
+  const states = {
+    0: "disconnected",
+    1: "connected",
+    2: "connecting",
+    3: "disconnecting",
+  };
+  const readyState = mongoose.connection.readyState;
+  return {
+    connected: readyState === 1,
+    readyState,
+    stateLabel: states[readyState] || "unknown",
+  };
+};
+
+/**
+ * Closes the MongoDB connection pool cleanly during graceful server shutdown.
+ *
+ * @returns {Promise<void>}
+ */
 export const disconnectDB = async () => {
   if (mongoose.connection.readyState !== 0) {
     await mongoose.disconnect();

@@ -1,6 +1,6 @@
-// Logger utility - SINGLETON PATTERN (Non-blocking WriteStream)
-// Single instance of logger used throughout entire application
-// Provides consistent logging format with timestamps, levels, and safe serialization
+// Non-blocking Singleton Logger (WriteStream)
+// Uses an asynchronous write stream instead of fs.appendFileSync so heavy logging
+// never stalls the Node.js event loop during high-concurrency WebSocket bursts.
 
 import fs from "fs";
 import path from "path";
@@ -16,9 +16,16 @@ const LOG_LEVELS = {
   error: 3,
 };
 
-const logsDir = path.join(__dirname, "../logs");
+const logsDir = path.join(__dirname, "../../logs");
+/** @type {fs.WriteStream | null} */
 let logStream = null;
 
+/**
+ * Lazily opens and caches the append-only file write stream for application logs.
+ * Attaches an error listener so disk/permission failures degrade silently without crashing Node.
+ *
+ * @returns {fs.WriteStream | null} Active write stream or null if creation failed.
+ */
 function ensureStream() {
   if (logStream && !logStream.destroyed) {
     return logStream;
@@ -44,14 +51,27 @@ function ensureStream() {
   return logStream;
 }
 
+/**
+ * Resolves the active minimum log severity based on LOG_LEVEL or NODE_ENV.
+ *
+ * @returns {number} Numeric level threshold.
+ */
 function getCurrentLevel() {
   const configured = (process.env.LOG_LEVEL || "").toLowerCase();
   if (configured in LOG_LEVELS) {
     return LOG_LEVELS[configured];
   }
-  return process.env.NODE_ENV === "development" ? LOG_LEVELS.debug : LOG_LEVELS.info;
+  return process.env.NODE_ENV === "development"
+    ? LOG_LEVELS.debug
+    : LOG_LEVELS.info;
 }
 
+/**
+ * Safely serializes arbitrary structured metadata (including Error instances and circular graphs).
+ *
+ * @param {any} data - Value to serialize.
+ * @returns {string} JSON string or empty string.
+ */
 function safeSerialize(data) {
   if (data === undefined || data === null || data === "") return "";
 
@@ -65,7 +85,7 @@ function safeSerialize(data) {
 
   const seen = new WeakSet();
   try {
-    return JSON.stringify(data, (key, value) => {
+    return JSON.stringify(data, (_key, value) => {
       if (value instanceof Error) {
         return { name: value.name, message: value.message, stack: value.stack };
       }
@@ -80,6 +100,16 @@ function safeSerialize(data) {
   }
 }
 
+/**
+ * Formats and emits a log entry to console and the async file write stream.
+ *
+ * @param {"debug"|"info"|"warn"|"error"} levelName - Severity name.
+ * @param {string} prefix - Display badge.
+ * @param {string} message - Log summary message.
+ * @param {any} data - Optional structured context.
+ * @param {(...args: any[]) => void} consoleFn - Console output function.
+ * @returns {void}
+ */
 function writeLog(levelName, prefix, message, data, consoleFn) {
   const level = LOG_LEVELS[levelName] ?? LOG_LEVELS.info;
   if (level < getCurrentLevel()) return;
@@ -96,39 +126,82 @@ function writeLog(levelName, prefix, message, data, consoleFn) {
   }
 }
 
+/**
+ * Singleton structured logger for PulseMesh.
+ */
 const logger = {
+  /**
+   * Logs informational operational events.
+   * @param {string} message - Event summary.
+   * @param {any} [data=""] - Optional structured context.
+   * @returns {void}
+   */
   info: (message, data = "") => {
     writeLog("info", "ℹ️  INFO", message, data, console.log);
   },
 
+  /**
+   * Logs operational or unexpected errors.
+   * @param {string} message - Error context.
+   * @param {any} [error=""] - Error object or metadata.
+   * @returns {void}
+   */
   error: (message, error = "") => {
     writeLog("error", "❌ ERROR", message, error, console.error);
   },
 
+  /**
+   * Logs recoverable warnings and degraded states.
+   * @param {string} message - Warning summary.
+   * @param {any} [data=""] - Optional metadata.
+   * @returns {void}
+   */
   warn: (message, data = "") => {
     writeLog("warn", "⚠️  WARN", message, data, console.warn);
   },
 
+  /**
+   * Logs verbose debugging diagnostics (suppressed in production unless LOG_LEVEL=debug).
+   * @param {string} message - Debug message.
+   * @param {any} [data=""] - Optional payload.
+   * @returns {void}
+   */
   debug: (message, data = "") => {
     writeLog("debug", "🐛 DEBUG", message, data, console.log);
   },
 
+  /**
+   * Logs milestone completion events.
+   * @param {string} message - Success message.
+   * @param {any} [data=""] - Optional payload.
+   * @returns {void}
+   */
   success: (message, data = "") => {
     writeLog("info", "✅ SUCCESS", message, data, console.log);
   },
 };
 
+/**
+ * Waits for buffered log bytes to drain to disk.
+ *
+ * @returns {Promise<void>}
+ */
 export const flushLogs = () =>
   new Promise((resolve) => {
     if (!logStream || logStream.destroyed || !logStream.writable) {
       return resolve();
     }
-    logStream.once("drain", resolve);
     if (!logStream.writableNeedDrain) {
-      resolve();
+      return resolve();
     }
+    logStream.once("drain", resolve);
   });
 
+/**
+ * Gracefully ends the log WriteStream during server shutdown.
+ *
+ * @returns {Promise<void>}
+ */
 export const closeLogger = () =>
   new Promise((resolve) => {
     if (!logStream || logStream.destroyed) {
