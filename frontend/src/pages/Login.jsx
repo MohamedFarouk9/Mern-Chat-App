@@ -39,7 +39,7 @@ export const Login = () => {
           }}>
             <MessageCircle size={22} color="white" />
           </div>
-          <h1>ChatFlow</h1>
+          <h1>PulseMesh</h1>
         </div>
         <p className="subtitle">Sign in to continue your conversations</p>
 

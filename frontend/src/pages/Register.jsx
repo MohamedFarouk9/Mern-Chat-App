@@ -65,7 +65,7 @@ export const Register = () => {
           </div>
           <h1>Create Account</h1>
         </div>
-        <p className="subtitle">Join ChatFlow and start messaging</p>
+        <p className="subtitle">Join PulseMesh and start messaging</p>
 
         <form onSubmit={handleSubmit}>
           <div className="form-row">
