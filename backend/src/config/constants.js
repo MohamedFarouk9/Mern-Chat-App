@@ -114,6 +114,8 @@ export const API_ENDPOINTS = {
   NOTIFICATION: "/api/notification",
   GUILDS: "/api/guilds",
   MEDIA: "/api/media",
+  FORUM: "/api/forum",
+  WIDGET: "/api/widget",
 };
 
 /** @type {Record<string, string>} */
@@ -145,6 +147,14 @@ export const SOCKET_EVENTS = {
   MEDIA_ACTIVE_SPEAKER: "media:active-speaker",
   MEDIA_SCREEN_SHARE_CHANGED: "media:screen-share-changed",
   MEDIA_CALL_INVITE: "media:call-invite",
+
+  FORUM_POST_CREATED: "forum:post-created",
+  FORUM_POST_UPVOTED: "forum:post-upvoted",
+  FORUM_COMMENT_CREATED: "forum:comment-created",
+
+  WIDGET_JOIN: "widget:join",
+  WIDGET_LEAVE: "widget:leave",
+  WIDGET_MESSAGE: "widget:message",
 
   MESSAGE_SEND: "message:send",
   MESSAGE_RECEIVE: "message:receive",

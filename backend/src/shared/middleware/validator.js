@@ -26,6 +26,10 @@ import {
   stageHandSchema,
   promoteSpeakerSchema,
   leaveMediaRoomSchema,
+  listForumPostsQuerySchema,
+  createForumPostSchema,
+  createForumCommentSchema,
+  widgetSendMessageSchema,
 } from "../utils/validators.js";
 import { HTTP_STATUS } from "../../config/constants.js";
 import logger from "../../infra/logger.js";
@@ -95,3 +99,7 @@ export const validateIssueMediaToken = validateRequest(issueMediaTokenSchema, "b
 export const validateStageHand = validateRequest(stageHandSchema, "body");
 export const validatePromoteSpeaker = validateRequest(promoteSpeakerSchema, "body");
 export const validateLeaveMediaRoom = validateRequest(leaveMediaRoomSchema, "body");
+export const validateListForumPostsQuery = validateRequest(listForumPostsQuerySchema, "query");
+export const validateCreateForumPost = validateRequest(createForumPostSchema, "body");
+export const validateCreateForumComment = validateRequest(createForumCommentSchema, "body");
+export const validateWidgetSendMessage = validateRequest(widgetSendMessageSchema, "body");

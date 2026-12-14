@@ -312,6 +312,34 @@ export const leaveMediaRoomSchema = Joi.object({
   roomName: Joi.string().trim().min(3).max(160).required(),
 });
 
+/** Joi schema for listing forum posts ranked via ZSET (`hot` | `latest`). */
+export const listForumPostsQuerySchema = Joi.object({
+  sort: Joi.string().valid("hot", "latest").default("hot"),
+  tag: Joi.string().trim().max(32).allow("").default(""),
+  limit: Joi.number().integer().min(1).max(50).default(20),
+  offset: Joi.number().integer().min(0).default(0),
+});
+
+/** Joi schema for creating a forum thread post. */
+export const createForumPostSchema = Joi.object({
+  title: Joi.string().trim().min(3).max(140).required(),
+  content: Joi.string().trim().min(1).max(8000).required(),
+  tags: Joi.array().items(Joi.string().trim().max(24)).max(5).default([]),
+  clientPostId: Joi.string().trim().min(1).max(128).optional(),
+});
+
+/** Joi schema for replying to a forum thread post. */
+export const createForumCommentSchema = Joi.object({
+  content: Joi.string().trim().min(1).max(3000).required(),
+});
+
+/** Joi schema for sending a message from an embedded PulseMesh widget. */
+export const widgetSendMessageSchema = Joi.object({
+  guestName: Joi.string().trim().min(1).max(40).default("Guest"),
+  content: Joi.string().trim().min(1).max(1500).required(),
+  clientMessageId: Joi.string().trim().min(1).max(128).optional(),
+});
+
 /**
  * Validates and sanitizes an arbitrary object against a Joi schema.
  *
