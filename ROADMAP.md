@@ -91,22 +91,24 @@ flowchart TB
 - [x] **Performance & SRP/DRY Refactor**: `@tanstack/react-virtual` message virtualization, `@tanstack/react-query` caching, `useShallow` selectors, `React.lazy` route/drawer splitting, `AuthCardLayout`/`PasswordField`/`UserAvatar` primitives, decomposed hooks (`useMessageComposer`, `useMessageActions`, `useFriendsQueries`)
 - [x] **Complete Discord Workspace & Polish**: `WorkspaceRail`, unified `UserVoiceDock`, `Sidebar`, virtualized `MessageList` + compact density toggle, `MessageBubble`, `FriendsHub`, `ContactInfoDrawer` (with Block/Unblock), `NotificationsDrawer`, tabbed `ProfileModal`, `NewChatModal`, `CreateGuildModal` (Create Server / Invite Code), `GuildChannelSidebar` + `GuildChannelView` (member roster, search, emoji), interactive `LiveMediaStage` + `LiveStagePreviewModal` (`getUserMedia`/`getDisplayMedia`/`enumerateDevices`), `Ctrl+K` `CommandPalette`, `Ctrl+/` `KeyboardShortcutsModal`, `Ctrl+Shift+D` `DiagnosticsDrawer`, `NotFound` (`404`), and automated Node ESM unit tests (`npm test`)
 
-### Phase 3 — Discord Domain, Zero-Drop Delta Sync, Hot-Room Backpressure & BullMQ (`[ ] NEXT`)
-- [ ] **Zero-Drop Messaging Protocol**: `clientMessageId` Idempotency Keys + per-channel atomic `seq` counters + `GET /sync?afterSeq=` delta recovery
-- [ ] **Hot-Room Backpressure Engine**: 100ms WebSocket frame coalescing buffer for burst rooms + automatic Event-Loop Load Shedding (drops typing/reactions before core messages when lag > 50ms)
-- [ ] **Guilds & Channels Module**: Servers, Categories, Text/Voice/Stage/Announcement channels, invite codes, member lists
-- [ ] **Bitfield RBAC Engine**: Discord-style `BigInt` permission flags (`VIEW_CHANNEL`, `SEND_MESSAGES`, `SPEAK`, `STREAM`, `MANAGE_CHANNELS`, `ADMINISTRATOR`) with role hierarchy + per-channel overrides
-- [ ] **BullMQ Async Workers**: Offload verification/reset emails, attachment cleanup, and push/webhook fan-out with exponential retries & Dead Letter Queue (DLQ)
-- [ ] Docs: `PHASE-03` log, `FEATURE-03` Interview Q&A, and Guides (`06-DELTA-SYNC-IDEMPOTENCY-AND-BACKPRESSURE.md`, `07-BITFIELD-RBAC-AND-BULLMQ.md`)
+### Phase 3 — Discord Domain, Zero-Drop Delta Sync, Hot-Room Backpressure & BullMQ (`[x] COMPLETED`)
+> Log: [PHASE-03-DISCORD-RBAC-DELTASYNC-BACKPRESSURE-BULLMQ.md](./docs/phases/PHASE-03-DISCORD-RBAC-DELTASYNC-BACKPRESSURE-BULLMQ.md) | Feature Q&A: [FEATURE-04](./docs/features/FEATURE-04-ZERO-DROP-SYNC-BACKPRESSURE-RBAC-AND-BULLMQ.md)
+> Guides: [Delta Sync & Backpressure](./docs/guides/09-DELTA-SYNC-IDEMPOTENCY-AND-BACKPRESSURE.md) | [Bitfield RBAC & BullMQ](./docs/guides/10-BITFIELD-RBAC-AND-BULLMQ-WORKERS.md)
+- [x] **Zero-Drop Messaging Protocol**: `clientMessageId` Idempotency Keys (`infra/idempotency.js` + Mongo partial unique index) + atomic `seq` counters + `GET /sync?afterSeq=` delta recovery
+- [x] **Hot-Room Backpressure Engine**: 100ms WebSocket frame coalescing (`RoomCoalescer` emitting `channel:message-batch`) + Event-Loop Load Shedding (`NORMAL`/`ELEVATED`/`CRITICAL`, dropping `ephemeral`/`low` before `critical`)
+- [x] **Guilds & Channels Module**: `modules/guilds/` (Servers, Text/Forum/Voice/Stage channels, atomic invite codes, member rosters, hybrid frontend adapter wiring)
+- [x] **Bitfield RBAC Engine**: Discord-style `BigInt` permission flags (`VIEW_CHANNEL`, `SEND_MESSAGES`, `SPEAK`, `STREAM`, `MANAGE_CHANNELS`, `ADMINISTRATOR`) with role unions + `@everyone`/role channel overrides
+- [x] **BullMQ Async Workers**: Offload verification & password-reset emails via `bullmq` (plus non-blocking in-memory fallback) with exponential backoff retries & Dead-Letter Queue (DLQ)
 
-### Phase 4 — Real-Time Voice, Video, Screen Share & Go-Live Stage (WebRTC + LiveKit SFU) (`[ ] PLANNED`)
-- [ ] Enable self-hosted **LiveKit SFU** + TURN/STUN config in `docker-compose.yml` wired to PulseMesh Redis
-- [ ] `modules/media/`: Mint RBAC-scoped LiveKit Room JWTs (`canPublish`, `canSubscribe`, `canPublishData`) for Voice, Video & Stage streams
-- [ ] LiveKit Webhook endpoint (`/api/media/webhook`) syncing live voice rosters & active stream badges via Socket.IO
-- [ ] Voice/Video controls (Mute, Deafen, Camera, 1080p60 Screen Share, Active Speaker ring, Stage Raise-Hand)
-- [ ] Docs: `PHASE-04` log, `FEATURE-04` Interview Q&A, and `08-LIVEKIT-PRODUCTION-INTEGRATION.md`
+### Phase 4 — Real-Time Voice, Video, Screen Share & Go-Live Stage (WebRTC + LiveKit SFU) (`[x] COMPLETED`)
+> Log: [PHASE-04-WEBRTC-LIVEKIT-SFU-AND-LIVE-STAGE.md](./docs/phases/PHASE-04-WEBRTC-LIVEKIT-SFU-AND-LIVE-STAGE.md) | Feature Q&A: [FEATURE-05](./docs/features/FEATURE-05-WEBRTC-LIVEKIT-SFU-VOICE-VIDEO-AND-STAGE.md)
+> Guide: [LiveKit SFU, Tokens, Webhooks & Simulcast](./docs/guides/11-LIVEKIT-SFU-TOKENS-WEBHOOKS-AND-SIMULCAST.md)
+- [x] Self-hosted **LiveKit SFU** + embedded TURN/STUN config in [`docker-compose.yml`](./docker-compose.yml) & [`infra/livekit/livekit.yaml`](./infra/livekit/livekit.yaml) wired to PulseMesh Redis
+- [x] `modules/media/`: RBAC-scoped LiveKit Room JWT minter (`canPublish`, `canSubscribe`, `canPublishSources`), Redis room rosters, and Stage Raise-Hand + Speaker Promotion workflows
+- [x] Signed LiveKit Webhook endpoint (`/api/media/webhook` with raw SHA-256 verification) syncing live rosters & Prometheus `pulsemesh_media_*` metrics
+- [x] Frontend `livekit-client` Simulcast adapter + Web Audio Active Speaker ring + 1080p60 Screen Share + Stage Raise-Hand & Promote UI
 
-### Phase 6 — Social Forum/Feed Channel & Optional Embeddable Widget SDK (`[ ] PLANNED`)
+### Phase 6 — Social Forum/Feed Channel & Optional Embeddable Widget SDK (`[ ] NEXT`)
 - [ ] **Forum / Social Feed Channel**: Post threads + reactions + Redis `ZSET` Hybrid Fan-out cache
 - [ ] **Embeddable Chat & Live Widget**: Isolated `/embed` route + universal `pulsemesh-widget.js` `postMessage` SDK for external apps
 

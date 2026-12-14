@@ -3,12 +3,13 @@
     Releases one stacked PulseMesh feature branch per day to GitHub (PR workflow or direct master push).
 
 .DESCRIPTION
-    Manages the ordered 5-branch stacked release queue above origin/master:
+    Manages the ordered 6-branch stacked release queue above origin/master:
       1. feat/01-frontend-core-resilience
       2. refactor/02-frontend-srp-and-dry
       3. feat/03-discord-guilds-and-live-stage
       4. feat/04-frontend-polish-and-tests
       5. docs/05-architecture-guides-and-qa
+      6. feat/06-phase3-phase4-realtime-and-livekit
 
 .PARAMETER Status
     Prints the live queue status of every stacked branch relative to origin/master and origin/<branch>.
@@ -20,6 +21,10 @@
 .PARAMETER SyncAfterMerge
     Fetches origin/master, fast-forwards local master, and runs 'git rebase --update-refs origin/master'
     from the stack tip so all remaining stacked branches slide cleanly onto the newly merged master.
+
+.PARAMETER RefreshTimestamp
+    Optional: amends the target branch HEAD commit (--no-edit --reset-author) right before pushing
+    and updates upper stacked branch pointers so commit dates align with your daily push schedule.
 
 .PARAMETER DryRun
     Prints the exact Git commands without modifying refs or pushing to origin.
@@ -39,6 +44,7 @@ param(
     [ValidateSet('pr', 'direct')]
     [string]$Mode = 'pr',
     [switch]$SyncAfterMerge,
+    [switch]$RefreshTimestamp,
     [switch]$DryRun
 )
 
@@ -53,7 +59,8 @@ try {
         'refactor/02-frontend-srp-and-dry',
         'feat/03-discord-guilds-and-live-stage',
         'feat/04-frontend-polish-and-tests',
-        'docs/05-architecture-guides-and-qa'
+        'docs/05-architecture-guides-and-qa',
+        'feat/06-phase3-phase4-realtime-and-livekit'
     )
 
     $GitHubCompareBase = 'https://github.com/MohamedFarouk9/Mern-Chat-App/compare/master...'
@@ -156,8 +163,34 @@ try {
     }
 
     $target = $nextBranch.Branch
+    $tipBranch = $StackBranches[-1]
     Write-Host ""
     Write-Host "Next scheduled feature branch: $target ($($nextBranch.SHA))" -ForegroundColor Cyan
+
+    if ($RefreshTimestamp) {
+        if ($DryRun) {
+            Write-Host "[DRY-RUN] git checkout $target; git commit --amend --no-edit --reset-author" -ForegroundColor Yellow
+            Write-Host "[DRY-RUN] git checkout $tipBranch; git rebase --update-refs $target" -ForegroundColor Yellow
+        } else {
+            $dirtyCheck = git status --porcelain
+            if ($dirtyCheck) {
+                throw "Working tree has uncommitted changes. Commit or stash before using -RefreshTimestamp."
+            }
+            $origBranch = (git branch --show-current).Trim()
+            git checkout $target
+            if ($LASTEXITCODE -ne 0) { throw "Failed to checkout $target for timestamp refresh." }
+            git commit --amend --no-edit --reset-author
+            if ($LASTEXITCODE -ne 0) { throw "Failed to refresh commit timestamp on $target." }
+            if ($target -ne $tipBranch -and (Test-LocalBranchExists $tipBranch)) {
+                git checkout $tipBranch
+                git rebase --update-refs $target
+            }
+            if ($origBranch -and (Test-LocalBranchExists $origBranch)) {
+                git checkout $origBranch
+            }
+            Write-Host "Refreshed commit timestamp on $target and re-aligned upper stack." -ForegroundColor Green
+        }
+    }
 
     if ($Mode -eq 'pr') {
         $cmd = "git push -u origin $target"

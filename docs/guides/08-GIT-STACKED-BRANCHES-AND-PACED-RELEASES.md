@@ -39,13 +39,13 @@ With **Stacked Branches**:
 
 ---
 
-## 3. Crucial Git Internals: Why PR Merging Creates Real Daily Activity
+## 3. Crucial Git Internals: Commit Dates vs PR Merge Dates
 
 Understanding how GitHub records timelines keeps your repository 100% authentic:
-1. Every Git commit stores two timestamps: `AuthorDate` and `CommitDate`. Merely running `git push` days later **does not** alter those local commit timestamps.
-2. When you push **1 stacked branch per day** and merge it via a **GitHub Pull Request** (*Create a merge commit* or *Squash and merge*):
-   - GitHub creates the PR **Merge Commit** at the exact wall-clock time you clicked **Merge Pull Request**, recording authentic daily engineering cadence, code review, and PR history.
-3. After each PR merge on GitHub, running `git rebase --update-refs origin/master` (built into Git 2.38+; you are running Git 2.53.0) automatically rebases all remaining stacked branches cleanly onto the updated `origin/master` in **one command**!
+1. Every Git commit stores two timestamps: `AuthorDate` and `CommitDate`. Simply running `git push` days later **does not** change those local commit timestamps. Even when 4 stacked branches exist locally, **until a branch is pushed**, GitHub sees nothing — pushing **one branch per day** means only that day's feature appears on GitHub that day!
+2. When you merge that daily branch via a **GitHub Pull Request** (*Create a merge commit* or *Squash and merge*), GitHub stamps the `master` commit at the **exact wall-clock time you merged the PR**.
+3. If you want the branch commit itself (before pushing) stamped with the current day's timestamp, pass `-RefreshTimestamp` to `scripts/release-next-feature.ps1` (`git commit --amend --no-edit --reset-author` + automatic upper-stack `rebase --update-refs`).
+4. After each PR merge on GitHub, running `git rebase --update-refs origin/master` (supported on Git 2.53.0) automatically rebases all remaining stacked branches cleanly onto the updated `origin/master` in **one command**!
 
 ---
 
