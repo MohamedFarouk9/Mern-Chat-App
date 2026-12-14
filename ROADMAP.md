@@ -108,11 +108,13 @@ flowchart TB
 - [x] Signed LiveKit Webhook endpoint (`/api/media/webhook` with raw SHA-256 verification) syncing live rosters & Prometheus `pulsemesh_media_*` metrics
 - [x] Frontend `livekit-client` Simulcast adapter + Web Audio Active Speaker ring + 1080p60 Screen Share + Stage Raise-Hand & Promote UI
 
-### Phase 6 — Social Forum/Feed Channel & Optional Embeddable Widget SDK (`[ ] NEXT`)
-- [ ] **Forum / Social Feed Channel**: Post threads + reactions + Redis `ZSET` Hybrid Fan-out cache
-- [ ] **Embeddable Chat & Live Widget**: Isolated `/embed` route + universal `pulsemesh-widget.js` `postMessage` SDK for external apps
+### Phase 6 — Social Forum/Feed Channel & Optional Embeddable Widget SDK (`[x] COMPLETED`)
+> Log: [PHASE-06-FORUM-FEED-ZSET-AND-EMBEDDABLE-WIDGET-SDK.md](./docs/phases/PHASE-06-FORUM-FEED-ZSET-AND-EMBEDDABLE-WIDGET-SDK.md) | Feature Q&A: [FEATURE-06](./docs/features/FEATURE-06-SOCIAL-FORUM-ZSET-RANKING-AND-WIDGET-SDK.md)
+> Guide: [Redis ZSET Ranking & Widget SDK](./docs/guides/12-REDIS-ZSET-FEED-RANKING-AND-POSTMESSAGE-WIDGET-SDK.md)
+- [x] **Forum / Social Feed Channel**: `modules/forum/` (Post threads, comments, upvotes, pins + Redis `ZSET` Hybrid Ranking `hot`/`latest` + `ForumChannelView.jsx`)
+- [x] **Embeddable Chat & Live Widget**: Isolated `/embed` route + universal `pulsemesh-widget.js` (`GET /api/widget/sdk.js`) + origin-verified `postMessage` SDK + guest-sandboxed Socket.IO rooms
 
-### Phase 7 — Automated Integration Tests, Multi-Node Nginx Chaos Lab & CV Showcase (`[ ] PLANNED`)
+### Phase 7 — Automated Integration Tests, Multi-Node Nginx Chaos Lab & CV Showcase (`[ ] NEXT`)
 - [ ] Nginx load balancer in front of 2+ PulseMesh Node instances (`api-1`, `api-2`) with sticky WebSockets
 - [ ] Vitest + Supertest + multi-client Socket.IO integration suite
 - [ ] Live **Chaos Benchmark** (`docker kill api-1` mid-k6-test) with Grafana screenshots + finalized `README.md` & `ARCHITECTURE.md`

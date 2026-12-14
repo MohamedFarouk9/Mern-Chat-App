@@ -3,13 +3,14 @@
     Releases one stacked PulseMesh feature branch per day to GitHub (PR workflow or direct master push).
 
 .DESCRIPTION
-    Manages the ordered 6-branch stacked release queue above origin/master:
+    Manages the ordered 7-branch stacked release queue above origin/master:
       1. feat/01-frontend-core-resilience
       2. refactor/02-frontend-srp-and-dry
       3. feat/03-discord-guilds-and-live-stage
       4. feat/04-frontend-polish-and-tests
       5. docs/05-architecture-guides-and-qa
       6. feat/06-phase3-phase4-realtime-and-livekit
+      7. feat/07-phase6-forum-zset-and-widget-sdk
 
 .PARAMETER Status
     Prints the live queue status of every stacked branch relative to origin/master and origin/<branch>.
@@ -60,7 +61,8 @@ try {
         'feat/03-discord-guilds-and-live-stage',
         'feat/04-frontend-polish-and-tests',
         'docs/05-architecture-guides-and-qa',
-        'feat/06-phase3-phase4-realtime-and-livekit'
+        'feat/06-phase3-phase4-realtime-and-livekit',
+        'feat/07-phase6-forum-zset-and-widget-sdk'
     )
 
     $GitHubCompareBase = 'https://github.com/MohamedFarouk9/Mern-Chat-App/compare/master...'
@@ -157,7 +159,7 @@ try {
             Write-Host "Pending PR branches awaiting merge on GitHub:" -ForegroundColor Yellow
             $pushedPending | Format-Table -AutoSize
         } else {
-            Write-Host "All 5 stacked feature branches are already merged in origin/master!" -ForegroundColor Green
+            Write-Host "All $($StackBranches.Count) stacked feature branches are already merged in origin/master!" -ForegroundColor Green
         }
         return
     }
