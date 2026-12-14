@@ -13,6 +13,7 @@ import {
 import { useChatStore } from '../../stores/chatStore';
 import { useUiStore } from '../../stores/uiStore';
 import { useAuth } from '../../context/AuthContext';
+import { UserAvatar } from '../common/UserAvatar';
 import { cn } from '../../core/utils/cn';
 
 /**
@@ -64,7 +65,6 @@ export const ChatHeader = memo(() => {
   const isOnline =
     onlineUsers.includes(otherParticipant._id) ||
     otherParticipant.status === 'online';
-  const initials = `${otherParticipant.firstName?.[0] || ''}${otherParticipant.lastName?.[0] || ''}`.toUpperCase();
 
   return (
     <header className="border-b border-[var(--border)] bg-[var(--bg-card)] shadow-sm z-10 shrink-0">
@@ -78,25 +78,15 @@ export const ChatHeader = memo(() => {
             <Menu size={18} />
           </button>
 
-          <div className="relative shrink-0">
-            {otherParticipant.profileImage ? (
-              <img
-                src={otherParticipant.profileImage}
-                alt={otherParticipant.firstName}
-                className="w-10 h-10 rounded-full object-cover"
-              />
-            ) : (
-              <div className="w-10 h-10 rounded-full bg-[var(--primary)] flex items-center justify-center text-white font-bold text-sm">
-                {initials}
-              </div>
-            )}
-            <span
-              className={cn(
-                'absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-[var(--bg-card)]',
-                isOnline ? 'bg-[var(--online)]' : 'bg-[var(--offline)]'
-              )}
-            />
-          </div>
+          <UserAvatar
+            src={otherParticipant.profileImage}
+            firstName={otherParticipant.firstName}
+            lastName={otherParticipant.lastName}
+            username={otherParticipant.username}
+            size="md"
+            showStatus
+            isOnline={isOnline}
+          />
 
           <div className="min-w-0">
             <h2 className="font-semibold text-sm md:text-base text-[var(--text-primary)] truncate">
@@ -143,7 +133,7 @@ export const ChatHeader = memo(() => {
           <button
             type="button"
             onClick={() => openLiveStageModal('voice')}
-            title="Start Voice Call (LiveKit SFU Preview)"
+            title="Start Voice Call"
             className="p-2 hover:bg-[var(--bg-hover)] rounded-full transition-colors cursor-pointer"
           >
             <Phone size={18} />
@@ -151,7 +141,7 @@ export const ChatHeader = memo(() => {
           <button
             type="button"
             onClick={() => openLiveStageModal('video')}
-            title="Start Video Call (LiveKit SFU Preview)"
+            title="Start Video Call"
             className="p-2 hover:bg-[var(--bg-hover)] rounded-full transition-colors cursor-pointer"
           >
             <Video size={18} />
@@ -188,7 +178,6 @@ export const ChatHeader = memo(() => {
         </div>
       </div>
 
-      {/* Expandable In-Chat Message Search Bar */}
       {chatSearchOpen && (
         <div className="px-4 md:px-6 pb-3 flex items-center gap-2">
           <div className="relative flex-1 max-w-md">

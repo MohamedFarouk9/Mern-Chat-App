@@ -29,7 +29,7 @@ function formatDateLabel(value) {
  *
  * @param {{ isLoading?: boolean, onRetryFailed?: (msg: object) => void }} props
  */
-export const MessageList = ({ isLoading = false, onRetryFailed }) => {
+export const MessageList = ({ isLoading = false }) => {
   const parentRef = useRef(null);
   const [showJumpButton, setShowJumpButton] = useState(false);
 
@@ -223,10 +223,7 @@ export const MessageList = ({ isLoading = false, onRetryFailed }) => {
                       </span>
                     </div>
                   ) : (
-                    <MessageBubble
-                      message={row.message}
-                      onRetryFailed={onRetryFailed}
-                    />
+                    <MessageBubble message={row.message} />
                   )}
                 </div>
               );
