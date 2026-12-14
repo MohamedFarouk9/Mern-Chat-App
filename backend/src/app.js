@@ -1,0 +1,173 @@
+// PulseMesh Express Application Factory
+// Builds and configures middleware, domain module routers, readiness probes,
+// and Prometheus/JSON observability endpoints without binding network ports directly.
+
+import express from "express";
+import helmet from "helmet";
+import compression from "compression";
+import morgan from "morgan";
+import { APP_NAME, HTTP_STATUS } from "./config/constants.js";
+import { corsMiddleware } from "./shared/middleware/corsMiddleware.js";
+import { generalLimiter } from "./shared/middleware/rateLimiter.js";
+import { errorHandler, notFoundHandler } from "./shared/middleware/errorHandler.js";
+import {
+  getHttpMetrics,
+  metricsMiddleware,
+  renderPrometheusMetrics,
+} from "./infra/metrics.js";
+import { getMongoStatus } from "./infra/mongo.js";
+import { isRedisReady } from "./infra/redis.js";
+import { getSocketMetrics } from "./gateway/socketGateway.js";
+import { getOnlineUsersCount } from "./gateway/presenceService.js";
+import authRoutes from "./modules/auth/auth.routes.js";
+import userRoutes from "./modules/users/user.routes.js";
+import messageRoutes from "./modules/messaging/message.routes.js";
+import notificationRoutes from "./modules/notifications/notification.routes.js";
+import friendRoutes from "./modules/friends/friend.routes.js";
+
+/**
+ * Guards `/api/metrics` and `/metrics` in production when `METRICS_TOKEN` is configured.
+ *
+ * @param {import("express").Request} req - Express request.
+ * @param {import("express").Response} res - Express response.
+ * @param {import("express").NextFunction} next - Express next callback.
+ * @returns {any}
+ */
+function metricsAccessGuard(req, res, next) {
+  const token = process.env.METRICS_TOKEN;
+  if (!token || process.env.NODE_ENV !== "production") {
+    return next();
+  }
+
+  const authHeader = req.headers.authorization || "";
+  if (authHeader === `Bearer ${token}`) {
+    return next();
+  }
+
+  return res.status(HTTP_STATUS.UNAUTHORIZED).json({
+    success: false,
+    message: "Unauthorized metrics access",
+  });
+}
+
+/**
+ * Constructs and configures the PulseMesh Express 5 application.
+ *
+ * @returns {import("express").Express} Configured Express application instance.
+ */
+export const createApp = () => {
+  const app = express();
+
+  // Trust proxy headers when behind Nginx/cloud load balancers
+  app.set("trust proxy", 1);
+
+  // Observability & Security Middleware
+  app.use(metricsMiddleware);
+  app.use(helmet());
+  app.use(corsMiddleware());
+  app.use(compression({ threshold: 1024 }));
+  app.use(
+    morgan(process.env.NODE_ENV === "production" ? "combined" : "dev", {
+      skip: (req) =>
+        req.path === "/api/health" ||
+        req.path === "/api/ready" ||
+        req.path === "/metrics",
+    })
+  );
+  app.use(express.json({ limit: "2mb" }));
+  app.use(express.urlencoded({ limit: "2mb", extended: true }));
+  app.use(generalLimiter);
+
+  // Domain Module Routers
+  app.use("/api/auth", authRoutes);
+  app.use("/api/user", userRoutes);
+  app.use("/api/message", messageRoutes);
+  app.use("/api/notification", notificationRoutes);
+  app.use("/api/friend", friendRoutes);
+
+  // Fast Liveness Probe
+  app.get("/api/health", (_req, res) => {
+    res.json({
+      app: APP_NAME,
+      status: "OK",
+      uptime: process.uptime(),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // Dependency Readiness Probe (200 when MongoDB is up, 503 otherwise; reports Redis mode)
+  app.get("/api/ready", (_req, res) => {
+    const mongo = getMongoStatus();
+    const redisReady = isRedisReady();
+    const socket = getSocketMetrics();
+    const ready = mongo.connected;
+
+    res
+      .status(ready ? HTTP_STATUS.OK : HTTP_STATUS.SERVICE_UNAVAILABLE)
+      .json({
+        app: APP_NAME,
+        status: ready ? "READY" : "NOT_READY",
+        dependencies: {
+          mongodb: mongo,
+          redis: {
+            ready: redisReady,
+            mode: redisReady ? "redis" : "memory-fallback",
+          },
+          socketio: {
+            adapter: socket.adapterMode,
+            activeSockets: socket.activeSockets,
+          },
+        },
+        timestamp: new Date().toISOString(),
+      });
+  });
+
+  // Structured JSON Observability Snapshot
+  app.get("/api/metrics", metricsAccessGuard, async (_req, res) => {
+    const mongo = getMongoStatus();
+    const redisReady = isRedisReady();
+    const socketMetrics = getSocketMetrics();
+    const onlineUsersCount = await getOnlineUsersCount();
+    const httpMetrics = getHttpMetrics();
+
+    res.json({
+      app: APP_NAME,
+      ...httpMetrics,
+      socket: socketMetrics,
+      presence: {
+        onlineUsersCount,
+        backend: redisReady ? "redis" : "memory",
+      },
+      dependencies: {
+        mongodbConnected: mongo.connected,
+        redisReady,
+      },
+    });
+  });
+
+  // Prometheus Text Exposition Endpoint
+  app.get("/metrics", metricsAccessGuard, async (_req, res) => {
+    const mongo = getMongoStatus();
+    const redisReady = isRedisReady();
+    const socketMetrics = getSocketMetrics();
+    const onlineUsersCount = await getOnlineUsersCount();
+
+    const body = renderPrometheusMetrics({
+      socketMetrics,
+      onlineUsersCount,
+      redisReady,
+      mongoConnected: mongo.connected,
+    });
+
+    res.setHeader("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
+    res.send(body);
+  });
+
+  // 404 & Global Error Handler
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+
+  return app;
+};
+
+export default createApp;
