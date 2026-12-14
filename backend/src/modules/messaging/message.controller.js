@@ -32,6 +32,25 @@ export const getConversation = async (req, res, next) => {
   }
 };
 
+/** Handles GET /api/message/conversation/:conversationId/sync. */
+export const syncConversation = async (req, res, next) => {
+  try {
+    const { conversationId } = req.params;
+    const { afterSeq, limit } = /** @type {any} */ (req).validatedQuery || req.query;
+
+    const result = await messageService.syncConversationMessages({
+      conversationId,
+      userId: req.user.userId,
+      afterSeq,
+      limit,
+    });
+
+    return res.json({ success: true, ...result });
+  } catch (error) {
+    next(error);
+  }
+};
+
 /** Handles POST /api/message/send. */
 export const sendMessage = async (req, res, next) => {
   try {

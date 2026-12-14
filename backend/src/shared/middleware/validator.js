@@ -17,6 +17,15 @@ import {
   respondFriendRequestSchema,
   searchUsersSchema,
   updateProfileSchema,
+  syncMessagesQuerySchema,
+  createGuildSchema,
+  joinGuildSchema,
+  createChannelSchema,
+  sendChannelMessageSchema,
+  issueMediaTokenSchema,
+  stageHandSchema,
+  promoteSpeakerSchema,
+  leaveMediaRoomSchema,
 } from "../utils/validators.js";
 import { HTTP_STATUS } from "../../config/constants.js";
 import logger from "../../infra/logger.js";
@@ -77,3 +86,12 @@ export const validateReaction = validateRequest(reactionSchema, "body");
 export const validateRespondFriendRequest = validateRequest(respondFriendRequestSchema, "body");
 export const validateSearchUsers = validateRequest(searchUsersSchema, "query");
 export const validateUpdateProfile = validateRequest(updateProfileSchema, "body");
+export const validateSyncMessagesQuery = validateRequest(syncMessagesQuerySchema, "query");
+export const validateCreateGuild = validateRequest(createGuildSchema, "body");
+export const validateJoinGuild = validateRequest(joinGuildSchema, "body");
+export const validateCreateChannel = validateRequest(createChannelSchema, "body");
+export const validateSendChannelMessage = validateRequest(sendChannelMessageSchema, "body");
+export const validateIssueMediaToken = validateRequest(issueMediaTokenSchema, "body");
+export const validateStageHand = validateRequest(stageHandSchema, "body");
+export const validatePromoteSpeaker = validateRequest(promoteSpeakerSchema, "body");
+export const validateLeaveMediaRoom = validateRequest(leaveMediaRoomSchema, "body");

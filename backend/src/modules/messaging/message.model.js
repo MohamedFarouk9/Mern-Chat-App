@@ -21,6 +21,16 @@ const messageSchema = new mongoose.Schema(
       ref: "Conversation",
       required: [true, "Conversation ID is required"],
     },
+    seq: {
+      type: Number,
+      default: 0,
+    },
+    clientMessageId: {
+      type: String,
+      trim: true,
+      maxlength: 128,
+      default: undefined,
+    },
     content: {
       type: String,
       required: [
@@ -103,6 +113,15 @@ const messageSchema = new mongoose.Schema(
 );
 
 messageSchema.index({ conversationId: 1, createdAt: -1 });
+messageSchema.index({ conversationId: 1, seq: 1 });
+messageSchema.index(
+  { senderId: 1, clientMessageId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { clientMessageId: { $type: "string" } },
+    name: "unique_dm_client_message_id",
+  }
+);
 messageSchema.index({ conversationId: 1, receiverId: 1, status: 1 });
 messageSchema.index({ senderId: 1 });
 messageSchema.index({ receiverId: 1 });

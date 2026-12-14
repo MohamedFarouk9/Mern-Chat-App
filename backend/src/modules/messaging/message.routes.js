@@ -13,11 +13,13 @@ import {
   markConversationAsRead,
   removeReaction,
   sendMessage,
+  syncConversation,
 } from "./message.controller.js";
 import {
   validateEditMessage,
   validateReaction,
   validateSendMessage,
+  validateSyncMessagesQuery,
 } from "../../shared/middleware/validator.js";
 
 const router = express.Router();
@@ -26,6 +28,11 @@ router.use(authMiddleware);
 
 router.get("/conversations", getConversations);
 router.get("/conversation/:conversationId", getConversation);
+router.get(
+  "/conversation/:conversationId/sync",
+  validateSyncMessagesQuery,
+  syncConversation
+);
 router.put("/conversation/:conversationId/read", markConversationAsRead);
 
 router.post("/send", messageLimiter, validateSendMessage, sendMessage);

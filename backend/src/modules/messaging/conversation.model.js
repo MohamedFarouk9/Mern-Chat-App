@@ -57,6 +57,10 @@ const conversationSchema = new mongoose.Schema(
         type: Number,
         default: 0,
       },
+      lastSeq: {
+        type: Number,
+        default: 0,
+      },
       createdBy: {
         type: mongoose.Schema.Types.ObjectId,
         ref: "User",
