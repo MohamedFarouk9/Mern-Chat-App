@@ -110,7 +110,13 @@ const userSchema = new mongoose.Schema(
     // Last activity timestamp
     lastSeen: {
       type: Date,
-      default: new Date(),
+      default: Date.now,
+    },
+
+    // Tracks password changes to invalidate older reset tokens
+    passwordChangedAt: {
+      type: Date,
+      default: null,
     },
 
     // Friends list (array of user IDs)
@@ -163,9 +169,7 @@ userSchema.virtual("fullName").get(function () {
   return `${this.firstName} ${this.lastName}`;
 });
 
-// Index for faster queries
-userSchema.index({ email: 1 });
-userSchema.index({ username: 1 });
+// Index for faster queries (email & username already have unique: true indexes)
 userSchema.index({ createdAt: -1 });
 
 // Pre-save hook: Hash password if modified

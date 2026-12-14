@@ -1,96 +1,41 @@
 import { HTTP_STATUS } from "../config/constants.js";
-import Conversation from "../models/Conversation.js";
-import Message from "../models/Message.js";
+import * as messageService from "../services/messageService.js";
 
-/* --------------------------------------------------------------------------
-   get user conversations
-   ------------------------------------------------------------------------- */
 export const getConversations = async (req, res, next) => {
   try {
-    const conversations = await Conversation.getUserConversations(
-      req.user.userId,
-    );
+    const conversations = await messageService.getUserConversations(req.user.userId);
     return res.json({ success: true, conversations });
   } catch (error) {
     next(error);
   }
 };
 
-/* --------------------------------------------------------------------------
-   get single conversation with messages
-   ------------------------------------------------------------------------- */
 export const getConversation = async (req, res, next) => {
   try {
     const { conversationId } = req.params;
-    const { limit = 50, before } = req.query; // for pagination
+    const { limit, before } = req.query;
 
-    const conversation = await Conversation.findById(conversationId).populate(
-      "participants",
-      "username firstName lastName profileImage status",
-    );
+    const result = await messageService.getConversationMessages({
+      conversationId,
+      userId: req.user.userId,
+      limit,
+      before,
+    });
 
-    if (
-      !conversation ||
-      !conversation.participants.some(
-        (p) => p._id.toString() === req.user.userId,
-      )
-    ) {
-      return res
-        .status(HTTP_STATUS.NOT_FOUND)
-        .json({ success: false, message: "Conversation not found" });
-    }
-
-    const query = { conversationId };
-    if (before) query.createdAt = { $lt: new Date(before) };
-
-    const messages = await Message.find(query)
-      .populate("senderId", "username firstName lastName profileImage")
-      .sort({ createdAt: -1 }) //Descending in DB
-      .limit(limit);
-    // We reverse messages to return them in chronological order (oldest first) Ascending in UI
-    return res.json({
-      success: true,
-      conversation,
-      messages: messages.reverse(),
-    }); //
+    return res.json({ success: true, ...result });
   } catch (error) {
     next(error);
   }
 };
 
-/* --------------------------------------------------------------------------
-   send message
-   ------------------------------------------------------------------------- */
 export const sendMessage = async (req, res, next) => {
   try {
-    const { receiverId, content, messageType, imageUrl } = req.body;
-    const senderId = req.user.userId;
-
-    // Find or create conversation
-    let conversation = await Conversation.findOrCreateConversation(
-      senderId,
-      receiverId,
-    );
-
-    const message = await Message.create({
-      senderId,
-      receiverId,
-      conversationId: conversation._id,
-      content,
-      messageType: messageType || "text",
-      imageUrl,
+    const io = req.app.get("io");
+    const message = await messageService.createAndSendMessage({
+      senderId: req.user.userId,
+      ...req.body,
+      io,
     });
-
-    // update conversation last message
-    conversation.lastMessage = message._id;
-    conversation.lastMessageTime = message.createdAt;
-    await conversation.save();
-
-    // populate for response
-    await message.populate(
-      "senderId",
-      "username firstName lastName profileImage",
-    );
 
     return res.status(HTTP_STATUS.CREATED).json({ success: true, message });
   } catch (error) {
@@ -98,25 +43,15 @@ export const sendMessage = async (req, res, next) => {
   }
 };
 
-/* --------------------------------------------------------------------------
-   edit message
-   ------------------------------------------------------------------------- */
 export const editMessage = async (req, res, next) => {
   try {
-    const { messageId } = req.params;
-    const { content } = req.body;
-
-    const message = await Message.findById(messageId);
-    if (!message || message.senderId.toString() !== req.user.userId) {
-      return res
-        .status(HTTP_STATUS.NOT_FOUND)
-        .json({ success: false, message: "Message not found or unauthorized" });
-    }
-
-    message.content = content;
-    message.isEdited = true;
-    message.editedAt = new Date();
-    await message.save();
+    const io = req.app.get("io");
+    const message = await messageService.editUserMessage({
+      messageId: req.params.messageId,
+      userId: req.user.userId,
+      content: req.body.content,
+      io,
+    });
 
     return res.json({ success: true, message });
   } catch (error) {
@@ -124,89 +59,84 @@ export const editMessage = async (req, res, next) => {
   }
 };
 
-/* --------------------------------------------------------------------------
-   delete message (soft delete)
-   ------------------------------------------------------------------------- */
 export const deleteMessage = async (req, res, next) => {
   try {
-    const { messageId } = req.params;
+    const io = req.app.get("io");
+    const result = await messageService.softDeleteMessage({
+      messageId: req.params.messageId,
+      userId: req.user.userId,
+      io,
+    });
 
-    const message = await Message.findById(messageId);
-    if (!message || message.senderId.toString() !== req.user.userId) {
-      return res
-        .status(HTTP_STATUS.NOT_FOUND)
-        .json({ success: false, message: "Message not found or unauthorized" });
-    }
-
-    message.isDeleted = true;
-    await message.save();
-
-    return res.json({ success: true, message: "Message deleted" });
+    return res.json({ success: true, message: "Message deleted", ...result });
   } catch (error) {
     next(error);
   }
 };
 
-/* --------------------------------------------------------------------------
-   mark message as read
-   ------------------------------------------------------------------------- */
 export const markAsRead = async (req, res, next) => {
   try {
-    const { messageId } = req.params;
+    const io = req.app.get("io");
+    await messageService.markMessageAsRead({
+      messageId: req.params.messageId,
+      userId: req.user.userId,
+      io,
+    });
 
-    const message = await Message.findById(messageId);
-    if (!message || message.receiverId.toString() !== req.user.userId) {
-      return res
-        .status(HTTP_STATUS.NOT_FOUND)
-        .json({ success: false, message: "Message not found or unauthorized" });
-    }
-
-    await message.markAsRead();
     return res.json({ success: true, message: "Message marked as read" });
   } catch (error) {
     next(error);
   }
 };
 
-/* --------------------------------------------------------------------------
-   add reaction
-   ------------------------------------------------------------------------- */
-export const addReaction = async (req, res, next) => {
+export const markConversationAsRead = async (req, res, next) => {
   try {
-    const { messageId } = req.params;
-    const { emoji } = req.body;
+    const io = req.app.get("io");
+    const result = await messageService.markConversationMessagesAsRead({
+      conversationId: req.params.conversationId,
+      userId: req.user.userId,
+      io,
+    });
 
-    const message = await Message.findById(messageId);
-    if (!message) {
-      return res
-        .status(HTTP_STATUS.NOT_FOUND)
-        .json({ success: false, message: "Message not found" });
-    }
-
-    await message.addReaction(req.user.userId, emoji);
-    return res.json({ success: true, message: "Reaction added" });
+    return res.json({
+      success: true,
+      message: "Conversation marked as read",
+      ...result,
+    });
   } catch (error) {
     next(error);
   }
 };
 
-/* --------------------------------------------------------------------------
-   remove reaction
-   ------------------------------------------------------------------------- */
+export const addReaction = async (req, res, next) => {
+  try {
+    const io = req.app.get("io");
+    const reactions = await messageService.toggleMessageReaction({
+      messageId: req.params.messageId,
+      userId: req.user.userId,
+      emoji: req.body.emoji,
+      action: "add",
+      io,
+    });
+
+    return res.json({ success: true, message: "Reaction added", reactions });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const removeReaction = async (req, res, next) => {
   try {
-    const { messageId } = req.params;
-    const { emoji } = req.body;
+    const io = req.app.get("io");
+    const reactions = await messageService.toggleMessageReaction({
+      messageId: req.params.messageId,
+      userId: req.user.userId,
+      emoji: req.body.emoji,
+      action: "remove",
+      io,
+    });
 
-    const message = await Message.findById(messageId);
-    if (!message) {
-      return res
-        .status(HTTP_STATUS.NOT_FOUND)
-        .json({ success: false, message: "Message not found" });
-    }
-
-    await message.removeReaction(req.user.userId, emoji);
-    return res.json({ success: true, message: "Reaction removed" });
+    return res.json({ success: true, message: "Reaction removed", reactions });
   } catch (error) {
     next(error);
   }

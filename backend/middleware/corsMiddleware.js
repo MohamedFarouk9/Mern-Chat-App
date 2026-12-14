@@ -1,77 +1,70 @@
 // CORS Middleware Configuration
-// Controls which domains can access the API
-// Prevents requests from unauthorized origins
+// Controls which origins can access the API and Socket.IO
 
+import cors from "cors";
 import logger from "../utils/logger.js";
 
-/**
- * CORS Configuration
- * Specifies which origins are allowed to access the API
- */
+function getAllowedOrigins() {
+  const origins = new Set();
 
-const corsOptions = {
-  // Allow requests from React app
-  origin: function (origin, callback) {
-    const ALLOWED_ORIGINS = [
-      "http://localhost:3000", // Local development
-      "http://localhost:5173", // Vite/react development
+  if (process.env.FRONTEND_URL) {
+    origins.add(process.env.FRONTEND_URL.trim().replace(/\/$/, ""));
+  }
+
+  if (process.env.CORS_ORIGINS) {
+    process.env.CORS_ORIGINS.split(",")
+      .map((o) => o.trim().replace(/\/$/, ""))
+      .filter(Boolean)
+      .forEach((o) => origins.add(o));
+  }
+
+  if (process.env.NODE_ENV !== "production") {
+    [
+      "http://localhost:3000",
+      "http://localhost:5173",
       "http://127.0.0.1:3000",
       "http://127.0.0.1:5173",
-      // Add production URLs here later
-      // 'https://yourdomain.com'
-    ];
+    ].forEach((o) => origins.add(o));
+  }
 
-    // Allow requests with no origin (mobile apps, curl requests, etc)
-    if (!origin || ALLOWED_ORIGINS.indexOf(origin) !== -1) {
-      callback(null, true);
-    } else {
+  return Array.from(origins);
+}
+
+export const getCorsOptions = () => {
+  return {
+    origin(origin, callback) {
+      const allowedOrigins = getAllowedOrigins();
+
+      // Allow requests with no origin (curl, mobile apps, server-to-server)
+      if (!origin) {
+        return callback(null, true);
+      }
+
+      const normalized = origin.replace(/\/$/, "");
+      if (allowedOrigins.includes(normalized)) {
+        return callback(null, true);
+      }
+
       logger.warn(`CORS blocked request from origin: ${origin}`);
-      callback(new Error("Not allowed by CORS"));
-    }
-  },
-
-  // Allow these HTTP methods
-  methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-
-  // Allow these headers
-  allowedHeaders: [
-    "Content-Type",
-    "Authorization",
-    "X-Requested-With",
-    "Accept",
-    "Origin",
-  ],
-
-  // Allow credentials (cookies, auth headers)
-  credentials: true,
-
-  // Cache CORS pre-flight requests for 1 hour
-  maxAge: 3600,
-
-  // For preflight requests
-  optionsSuccessStatus: 200,
+      return callback(new Error("Not allowed by CORS"));
+    },
+    methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+    allowedHeaders: [
+      "Content-Type",
+      "Authorization",
+      "X-Requested-With",
+      "Accept",
+      "Origin",
+    ],
+    credentials: true,
+    maxAge: 3600,
+    optionsSuccessStatus: 200,
+  };
 };
-
-/**
- * Apply CORS middleware
- * Usage in app.js: app.use(corsMiddleware())
- */
 
 export const corsMiddleware = () => {
   logger.info("CORS middleware initialized");
-  return cors(corsOptions);
+  return cors(getCorsOptions());
 };
 
-/**
- * Environment-aware CORS configuration
- * More restrictive in production
- */
-export const getCorsConfig = () => {
-  if (process.env.NODE_ENV === "production") {
-    return {
-      ...corsOptions,
-      origin: process.env.FRONTEND_URL || "https://yourdomain.com",
-    };
-  }
-  return corsOptions;
-};
+export const getCorsConfig = getCorsOptions;

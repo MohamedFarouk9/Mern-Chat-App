@@ -1,106 +1,77 @@
 // Request Validation Middleware
 // Validates request body, params, and query using Joi schemas
-// Returns 400 Bad Request if validation fails
+// Express 5 safe: req.query is read-only, so validated query is placed on req.validatedQuery
 
-import { validate } from '../utils/validators.js';
-import { HTTP_STATUS } from '../config/constants.js';
-import logger from '../utils/logger.js';
 import {
+  validate,
   registrationSchema,
   loginSchema,
   googleAuthSchema,
   emailVerificationSchema,
   emailVerificationMockSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
   sendMessageSchema,
+  editMessageSchema,
+  reactionSchema,
+  respondFriendRequestSchema,
   searchUsersSchema,
-  updateProfileSchema
-} from '../utils/validators.js';
+  updateProfileSchema,
+} from "../utils/validators.js";
+import { HTTP_STATUS } from "../config/constants.js";
+import logger from "../utils/logger.js";
 
 /**
  * Generic validation middleware factory
- * Creates middleware that validates against a Joi schema
- * 
- * Usage:
- * router.post('/register', validateRequest(registerSchema), authController.register)
- * 
  * @param {object} schema - Joi validation schema
  * @param {string} source - 'body' (default), 'params', or 'query'
  */
-export const validateRequest = (schema, source = 'body') => {
+export const validateRequest = (schema, source = "body") => {
   return (req, res, next) => {
     try {
-      // Get data from specified source
-      const data = req[source];
-
-      // Validate data
+      const data = req[source] ?? {};
       const { error, value } = validate(data, schema);
 
       if (error) {
         logger.warn(`Validation error on ${source}`, error);
-        
+
         return res.status(HTTP_STATUS.BAD_REQUEST).json({
           success: false,
-          message: 'Validation failed',
+          message: error[0]?.message || "Validation failed",
           errors: error,
         });
       }
 
-      // Replace original data with validated/sanitized data
-      req[source] = value;
+      if (source === "query") {
+        req.validatedQuery = value;
+      } else if (source === "params") {
+        req.validatedParams = value;
+      } else {
+        req[source] = value;
+      }
+
       next();
     } catch (error) {
-      logger.error('Validation middleware error', error);
-      
+      logger.error("Validation middleware error", error);
+
       return res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
         success: false,
-        message: 'Validation error occurred',
+        message: "Validation error occurred",
       });
     }
   };
 };
 
-/**
- * Validation middleware for registration
- */
-export const validateRegister = validateRequest(registrationSchema, 'body');
-
-/**
- * Validation middleware for login
- */
-export const validateLogin = validateRequest(loginSchema, 'body');
-
-/**
- * Validation middleware for Google OAuth
- */
-export const validateGoogleAuth = validateRequest(googleAuthSchema, 'body');
-
-/**
- * Validation middleware for email verification
- */
-export const validateEmailVerification = validateRequest(
-  emailVerificationSchema,
-  'query'
-);
-
-/**
- * Validation middleware for email verification mock
- */
-export const validateEmailVerificationMock = validateRequest(
-  emailVerificationMockSchema,
-  'body'
-);
-
-/**
- * Validation middleware for sending message
- */
-export const validateSendMessage = validateRequest(sendMessageSchema, 'body');
-
-/**
- * Validation middleware for user search
- */
-export const validateSearchUsers = validateRequest(searchUsersSchema, 'query');
-
-/**
- * Validation middleware for profile update
- */
-export const validateUpdateProfile = validateRequest(updateProfileSchema, 'body');
+export const validateRegister = validateRequest(registrationSchema, "body");
+export const validateLogin = validateRequest(loginSchema, "body");
+export const validateGoogleAuth = validateRequest(googleAuthSchema, "body");
+export const validateEmailVerification = validateRequest(emailVerificationSchema, "query");
+export const validateEmailVerificationMock = validateRequest(emailVerificationMockSchema, "body");
+export const validateForgotPassword = validateRequest(forgotPasswordSchema, "body");
+export const validateResetPassword = validateRequest(resetPasswordSchema, "body");
+export const validateSendMessage = validateRequest(sendMessageSchema, "body");
+export const validateEditMessage = validateRequest(editMessageSchema, "body");
+export const validateReaction = validateRequest(reactionSchema, "body");
+export const validateRespondFriendRequest = validateRequest(respondFriendRequestSchema, "body");
+export const validateSearchUsers = validateRequest(searchUsersSchema, "query");
+export const validateUpdateProfile = validateRequest(updateProfileSchema, "body");

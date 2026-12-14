@@ -1,37 +1,51 @@
-import { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import api from '../api/axios';
 
 const AuthContext = createContext();
 
-export const AuthProvider = ({ children  }) => {
+function extractErrorMessage(error, fallback) {
+  const data = error?.response?.data;
+  if (Array.isArray(data?.errors) && data.errors.length > 0) {
+    return data.errors[0].message || data.message || fallback;
+  }
+  return data?.message || fallback;
+}
+
+export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(null);
   const [loading, setLoading] = useState(true);
+
+  const verifyToken = useCallback(async () => {
+    try {
+      const res = await api.get('/api/user/profile');
+      setUser(res.data.profile);
+    } catch {
+      localStorage.removeItem('token');
+      setToken(null);
+      setUser(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     const storedToken = localStorage.getItem('token');
     if (storedToken) {
       setToken(storedToken);
-      verifyToken(storedToken);
+      verifyToken();
     } else {
       setLoading(false);
     }
-  }, []);
 
-  const verifyToken = async (tok) => {
-    try {
-      // The interceptor will automatically attach the token, but since we are verifying it,
-      // it's already in localStorage.
-      const res = await api.get('/api/user/profile');
-      setUser(res.data.profile);
-    } catch (error) {
-      console.error('Token verification failed');
-      localStorage.removeItem('token');
+    const handleUnauthorized = () => {
       setToken(null);
-    } finally {
-      setLoading(false);
-    }
-  };
+      setUser(null);
+    };
+
+    window.addEventListener('auth:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('auth:unauthorized', handleUnauthorized);
+  }, [verifyToken]);
 
   const register = async (email, password, confirmPassword, firstName, lastName, username) => {
     try {
@@ -45,7 +59,10 @@ export const AuthProvider = ({ children  }) => {
       });
       return { success: true, message: res.data.message };
     } catch (error) {
-      return { success: false, message: error.response?.data?.message || 'Registration failed' };
+      return {
+        success: false,
+        message: extractErrorMessage(error, 'Registration failed'),
+      };
     }
   };
 
@@ -55,19 +72,31 @@ export const AuthProvider = ({ children  }) => {
         email,
         password,
       });
-      const { token: newToken } = res.data;
+      const { token: newToken, user: userData } = res.data;
       localStorage.setItem('token', newToken);
       setToken(newToken);
-      
-      const profileRes = await api.get('/api/user/profile');
-      setUser(profileRes.data.profile);
+
+      if (userData) {
+        setUser(userData);
+      } else {
+        const profileRes = await api.get('/api/user/profile');
+        setUser(profileRes.data.profile);
+      }
+
       return { success: true };
     } catch (error) {
-      return { success: false, message: error.response?.data?.message || 'Login failed' };
+      return {
+        success: false,
+        message: extractErrorMessage(error, 'Login failed'),
+      };
     }
   };
 
   const logout = () => {
+    const currentToken = localStorage.getItem('token');
+    if (currentToken) {
+      api.post('/api/auth/logout').catch(() => {});
+    }
     localStorage.removeItem('token');
     setToken(null);
     setUser(null);
@@ -78,34 +107,55 @@ export const AuthProvider = ({ children  }) => {
       await api.post('/api/auth/forgot-password', { email });
       return { success: true };
     } catch (error) {
-      return { success: false, message: error.response?.data?.message || 'Failed to send reset link' };
+      return {
+        success: false,
+        message: extractErrorMessage(error, 'Failed to send reset link'),
+      };
     }
   };
 
-  const resetPassword = async (token, password, confirmPassword) => {
+  const resetPassword = async (resetToken, password, confirmPassword) => {
     try {
-      await api.post('/api/auth/reset-password', { token, password, confirmPassword });
+      await api.post('/api/auth/reset-password', {
+        token: resetToken,
+        newPassword: password,
+        confirmPassword,
+      });
       return { success: true };
     } catch (error) {
-      return { success: false, message: error.response?.data?.message || 'Failed to reset password' };
+      return {
+        success: false,
+        message: extractErrorMessage(error, 'Failed to reset password'),
+      };
     }
   };
 
   const verifyEmailToken = async (verificationToken) => {
     try {
-      const res = await api.get(`/api/auth/verify-email?token=${verificationToken}`);
+      const res = await api.get(`/api/auth/verify-email?token=${encodeURIComponent(verificationToken)}`);
       return { success: true, message: res.data.message };
     } catch (error) {
-      return { success: false, message: error.response?.data?.message || 'Verification failed.' };
+      return {
+        success: false,
+        message: extractErrorMessage(error, 'Verification failed.'),
+      };
     }
   };
 
   return (
-    <AuthContext.Provider value={{ 
-      user, token, loading, 
-      register, login, logout, 
-      forgotPassword, resetPassword, verifyEmailToken 
-    }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        token,
+        loading,
+        register,
+        login,
+        logout,
+        forgotPassword,
+        resetPassword,
+        verifyEmailToken,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );
@@ -116,4 +166,3 @@ export const useAuth = () => {
   if (!context) throw new Error('useAuth must be used inside AuthProvider');
   return context;
 };
-

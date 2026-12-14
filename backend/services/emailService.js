@@ -1,27 +1,45 @@
 import nodemailer from "nodemailer";
-
 import logger from "../utils/logger.js";
 
-const { EMAIL_USER, EMAIL_PASSWORD, EMAIL_MODE, FRONTEND_URL } = process.env;
+let cachedTransporter = null;
 
-let transporter;
-if (EMAIL_MODE === "real") {
-  // Create transporter for real email sending
-  transporter = nodemailer.createTransport({
-    service: "gmail",
-    auth: {
-      user: EMAIL_USER,
-      pass: EMAIL_PASSWORD,
-    },
-  });
-} else {
-  // Create transporter for testing (logs emails to console)
-  transporter = {
-    sendMail: async (mailOptions) => {
-      logger.info("📧 Mock email sent", mailOptions);
-      return { messageId: "mock-" + Date.now() };
-    },
-  };
+function getTransporter() {
+  if (cachedTransporter) return cachedTransporter;
+
+  const { EMAIL_USER, EMAIL_PASSWORD, EMAIL_MODE } = process.env;
+  if (EMAIL_MODE === "real") {
+    cachedTransporter = nodemailer.createTransport({
+      service: "gmail",
+      auth: {
+        user: EMAIL_USER,
+        pass: EMAIL_PASSWORD,
+      },
+    });
+  } else {
+    cachedTransporter = {
+      sendMail: async (mailOptions) => {
+        logger.info("📧 Mock email sent", {
+          to: mailOptions.to,
+          subject: mailOptions.subject,
+        });
+        return { messageId: "mock-" + Date.now() };
+      },
+    };
+  }
+
+  return cachedTransporter;
+}
+
+function getSenderAddress() {
+  const { EMAIL_USER, EMAIL_FROM_NAME } = process.env;
+  if (EMAIL_FROM_NAME && EMAIL_USER) {
+    return `"${EMAIL_FROM_NAME}" <${EMAIL_USER}>`;
+  }
+  return EMAIL_USER || "noreply@chatflow.local";
+}
+
+function getFrontendUrl() {
+  return process.env.FRONTEND_URL || "http://localhost:3000";
 }
 
 /* --------------------------------------------------------------------------
@@ -29,10 +47,10 @@ if (EMAIL_MODE === "real") {
    -------------------------------------------------------------------------- */
 export const sendVerificationEmail = async (email, token) => {
   try {
-    const verificationLink = `${FRONTEND_URL}/verify-email?token=${token}`;
+    const verificationLink = `${getFrontendUrl()}/verify-email?token=${token}`;
 
     const mailOptions = {
-      from: EMAIL_USER,
+      from: getSenderAddress(),
       to: email,
       subject: "Verify your email address",
       html: `<p>Thank you for registering! Please click the link below to verify your email address:</p>
@@ -40,10 +58,10 @@ export const sendVerificationEmail = async (email, token) => {
              <p>This link will expire in 24 hours.</p>`,
     };
 
-    await transporter.sendMail(mailOptions);
+    await getTransporter().sendMail(mailOptions);
     logger.info("Verification email sent", { email });
   } catch (error) {
-    logger.error("Failed to send verification email", { email, error });
+    logger.error("Failed to send verification email", error);
     throw new Error("Failed to send verification email");
   }
 };
@@ -53,10 +71,10 @@ export const sendVerificationEmail = async (email, token) => {
    -------------------------------------------------------------------------- */
 export const sendResetEmail = async (email, token) => {
   try {
-    const resetLink = `${FRONTEND_URL}/reset-password?token=${token}`;
+    const resetLink = `${getFrontendUrl()}/reset-password?token=${token}`;
 
     const mailOptions = {
-      from: EMAIL_USER,
+      from: getSenderAddress(),
       to: email,
       subject: "Reset your password",
       html: `
@@ -68,10 +86,10 @@ export const sendResetEmail = async (email, token) => {
       `,
     };
 
-    await transporter.sendMail(mailOptions);
+    await getTransporter().sendMail(mailOptions);
     logger.info("Password reset email sent", { email });
   } catch (error) {
-    logger.error("Failed to send password reset email", { email, error });
+    logger.error("Failed to send password reset email", error);
     throw new Error("Failed to send password reset email");
   }
 };
@@ -81,20 +99,19 @@ export const sendResetEmail = async (email, token) => {
    -------------------------------------------------------------------------- */
 export const sendNotificationEmail = async (email, notifications) => {
   try {
-    // Build email content based on notifications
     const mailOptions = {
-      from: EMAIL_USER,
+      from: getSenderAddress(),
       to: email,
       subject: "You have new notifications",
       html: `
         <h2>You have a new notification</h2>
-        <p>${notifications.message || "Check your chat app for details."}</p>
+        <p>${notifications?.message || "Check your chat app for details."}</p>
       `,
     };
-    await transporter.sendMail(mailOptions);
+    await getTransporter().sendMail(mailOptions);
     logger.info("Notification email sent", { email });
   } catch (error) {
-    logger.error("Failed to send notification email", { email, error });
+    logger.error("Failed to send notification email", error);
     throw new Error("Failed to send notification email");
   }
 };

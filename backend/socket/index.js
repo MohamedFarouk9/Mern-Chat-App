@@ -2,42 +2,48 @@ import { Server } from "socket.io";
 import { verifyToken } from "../utils/tokenUtil.js";
 import User from "../models/User.js";
 import { SOCKET_EVENTS } from "../config/constants.js";
+import { getCorsOptions } from "../middleware/corsMiddleware.js";
 import logger from "../utils/logger.js";
 
-// Track online users: { userId: socketId }
+// Track online users with multi-tab/multi-device support: Map<userId, Set<socketId>>
 const onlineUsers = new Map();
 
-// Track typing users: { conversationId: [userId1, userId2, ...] }
-const typingUsers = new Map();
+export const isUserOnline = (userId) => {
+  const sockets = onlineUsers.get(userId?.toString());
+  return Boolean(sockets && sockets.size > 0);
+};
+
+export const getOnlineUserIds = () => Array.from(onlineUsers.keys());
+
+export const emitToUser = (io, userId, event, data) => {
+  if (!io || !userId) return;
+  io.to(`user:${userId.toString()}`).emit(event, data);
+};
 
 export const initSocket = (server) => {
   const io = new Server(server, {
-    cors: {
-      origin: process.env.FRONTEND_URL,
-      credentials: true,
-    },
+    cors: getCorsOptions(),
   });
 
   /* --------------------------------------------------------------------------
-    Socket Middleware: Authenticate connection
-    -------------------------------------------------------------------------- */
+     Socket Middleware: Authenticate connection using access token
+     -------------------------------------------------------------------------- */
   io.use((socket, next) => {
     try {
-      const token = socket.handshake.auth.token;
+      const token = socket.handshake.auth?.token;
       if (!token) {
         return next(new Error("Missing authentication token"));
       }
 
-      const decoded = verifyToken(token);
-      //No need to send userId from frontend anymore. We can get it from the token and trust it since it's signed by our server.
-      socket.userId = decoded.userId; // Attach userId to socket for later use
-      logger.info("Socket authenticated", {
-        userId: decoded.userId,
+      const decoded = verifyToken(token, "access");
+      socket.userId = decoded.userId.toString();
+      logger.debug("Socket authenticated", {
+        userId: socket.userId,
         socketId: socket.id,
       });
       next();
     } catch (error) {
-      logger.error("Socket authentication error", error);
+      logger.warn("Socket authentication error", { message: error.message });
       next(new Error("Authentication failed: " + error.message));
     }
   });
@@ -46,183 +52,111 @@ export const initSocket = (server) => {
      Connection Event
      -------------------------------------------------------------------------- */
   io.on(SOCKET_EVENTS.CONNECT, async (socket) => {
-    logger.info("User connected", {
-      userId: socket.userId,
-      socketId: socket.id,
-    });
+    const userId = socket.userId;
+    logger.info("User connected", { userId, socketId: socket.id });
 
-    // Track online user
-    onlineUsers.set(socket.userId, socket.id);
+    // Join personal room for multi-tab/multi-device delivery
+    socket.join(`user:${userId}`);
 
-    //update user status in database
-    await User.findByIdAndUpdate(socket.userId, {
-      status: "online",
-      lastSeen: new Date(),
-    });
+    let sockets = onlineUsers.get(userId);
+    const isFirstConnection = !sockets || sockets.size === 0;
+    if (!sockets) {
+      sockets = new Set();
+      onlineUsers.set(userId, sockets);
+    }
+    sockets.add(socket.id);
 
-    // Broadcast user online status  [emit() (The Sender)]
-    io.emit(SOCKET_EVENTS.USER_STATUS_CHANGED, {
-      userId: socket.userId,
-      status: "online",
-    });
+    // Send initial online user list to the newly connected client
+    socket.emit(SOCKET_EVENTS.ONLINE_USERS_LIST, getOnlineUserIds());
+
+    if (isFirstConnection) {
+      try {
+        await User.findByIdAndUpdate(userId, {
+          status: "online",
+          lastSeen: new Date(),
+        });
+      } catch (error) {
+        logger.error("Failed to update user online status in DB", error);
+      }
+
+      io.emit(SOCKET_EVENTS.USER_STATUS_CHANGED, {
+        userId,
+        status: "online",
+      });
+    }
 
     /* --------------------------------------------------------------------------
-       Message Events
+       Delivery & Read Receipts
        -------------------------------------------------------------------------- */
-
-    // Send message   socket.on() (The Listener)
-    socket.on(SOCKET_EVENTS.MESSAGE_SEND, async (data) => {
-      try {
-        const { receiverId, content, messageType, imageUrl, conversationId } =
-          data;
-
-        logger.info("Message sent", { senderId: socket.userId, receiverId });
-
-        // Emit to receiver
-        if (onlineUsers.has(receiverId)) {
-          io.to(onlineUsers.get(receiverId)).emit(
-            SOCKET_EVENTS.MESSAGE_RECEIVE,
-            {
-              senderId: socket.userId,
-              content,
-              messageType,
-              imageUrl,
-              conversationId,
-              timestamp: new Date(),
-            },
-          );
-        }
-      } catch (error) {
-        logger.error("Error sending message", error);
-      }
-    });
-
-    // Message delivered
     socket.on(SOCKET_EVENTS.MESSAGE_DELIVERED, (data) => {
-      const { senderId, messageId } = data;
-      if (onlineUsers.has(senderId)) {
-        //io.to() (The Targeter) private message. It finds the specific socket ID for the sender and emits
-        //the MESSAGE_DELIVERED event back to that socket, along with the messageId.
-        //This allows the sender's client to update the message status to "delivered" in real-time.
-        io.to(onlineUsers.get(senderId)).emit(SOCKET_EVENTS.MESSAGE_DELIVERED, {
-          messageId,
-        });
-      }
+      if (!data?.senderId || !data?.messageId) return;
+      emitToUser(io, data.senderId, SOCKET_EVENTS.MESSAGE_DELIVERED, {
+        messageId: data.messageId,
+        conversationId: data.conversationId,
+      });
     });
 
-    // Message read
     socket.on(SOCKET_EVENTS.MESSAGE_READ, (data) => {
-      const { senderId, messageId, conversationId } = data;
-      if (onlineUsers.has(senderId)) {
-        io.to(onlineUsers.get(senderId)).emit(SOCKET_EVENTS.MESSAGE_READ, {
-          messageId,
-          conversationId,
-        });
-      }
+      if (!data?.senderId || !data?.conversationId) return;
+      emitToUser(io, data.senderId, SOCKET_EVENTS.MESSAGE_READ, {
+        messageId: data.messageId,
+        conversationId: data.conversationId,
+      });
     });
 
     /* --------------------------------------------------------------------------
        Typing Indicators
        -------------------------------------------------------------------------- */
-
     socket.on(SOCKET_EVENTS.USER_TYPING, (data) => {
-      const { conversationId, receiverId } = data;
+      const { conversationId, receiverId } = data || {};
+      if (!conversationId || !receiverId) return;
 
-      // Emit typing event to the other user in the conversation
-      if (!typingUsers.has(conversationId)) {
-        typingUsers.set(conversationId, []);
-      }
-
-      // Add user to typing list for the conversation
-      if (!typingUsers.get(conversationId).includes(socket.userId)) {
-        typingUsers.get(conversationId).push(socket.userId);
-      }
-
-      // Notify receiver that user is typing
-      if (onlineUsers.has(receiverId)) {
-        io.to(onlineUsers.get(receiverId)).emit(SOCKET_EVENTS.USER_TYPING, {
-          userId: socket.userId,
-          conversationId,
-        });
-      }
-
-      logger.info("User typing", { userId: socket.userId, conversationId });
+      emitToUser(io, receiverId, SOCKET_EVENTS.USER_TYPING, {
+        userId,
+        conversationId,
+      });
     });
 
     socket.on(SOCKET_EVENTS.USER_STOPPED_TYPING, (data) => {
-      const { conversationId, receiverId } = data;
+      const { conversationId, receiverId } = data || {};
+      if (!conversationId || !receiverId) return;
 
-      if (typingUsers.has(conversationId)) {
-        typingUsers.set(
-          conversationId,
-          typingUsers.get(conversationId).filter((id) => id !== socket.userId),
-        );
-      }
-
-      // Notify receiver
-      if (onlineUsers.has(receiverId)) {
-        io.to(onlineUsers.get(receiverId)).emit(
-          SOCKET_EVENTS.USER_STOPPED_TYPING,
-          {
-            userId: socket.userId,
-            conversationId,
-          },
-        );
-      }
-    });
-
-    /* --------------------------------------------------------------------------
-       Notification Events
-       -------------------------------------------------------------------------- */
-    socket.on(SOCKET_EVENTS.NOTIFICATION_NEW, (notification) => {
-      // Emit to self (for UI updates)
-      socket.emit(SOCKET_EVENTS.NOTIFICATION_NEW, notification);
-    });
-
-    socket.on(SOCKET_EVENTS.NOTIFICATION_READ, (data) => {
-      const { notificationId } = data;
-      socket.emit(SOCKET_EVENTS.NOTIFICATION_READ, { notificationId });
+      emitToUser(io, receiverId, SOCKET_EVENTS.USER_STOPPED_TYPING, {
+        userId,
+        conversationId,
+      });
     });
 
     /* --------------------------------------------------------------------------
        Disconnect Event
        -------------------------------------------------------------------------- */
-
     socket.on(SOCKET_EVENTS.DISCONNECT, async () => {
-      logger.info("User disconnected", { userId: socket.userId });
+      logger.info("Socket disconnected", { userId, socketId: socket.id });
 
-      // Remove from online users
-      onlineUsers.delete(socket.userId);
+      const userSockets = onlineUsers.get(userId);
+      if (userSockets) {
+        userSockets.delete(socket.id);
+        if (userSockets.size === 0) {
+          onlineUsers.delete(userId);
 
-      // Update user status in DB
-      await User.findByIdAndUpdate(socket.userId, {
-        status: "offline",
-        lastSeen: new Date(),
-      });
+          try {
+            await User.findByIdAndUpdate(userId, {
+              status: "offline",
+              lastSeen: new Date(),
+            });
+          } catch (error) {
+            logger.error("Failed to update user offline status in DB", error);
+          }
 
-      // Broadcast user offline status
-      io.emit(SOCKET_EVENTS.USER_STATUS_CHANGED, {
-        userId: socket.userId,
-        status: "offline",
-      });
-
-      // Clean up typing state
-      typingUsers.forEach((users, conversationId) => {
-        const filtered = users.filter((id) => id !== socket.userId);
-        if (filtered.length === 0) {
-          typingUsers.delete(conversationId);
-        } else {
-          typingUsers.set(conversationId, filtered);
+          io.emit(SOCKET_EVENTS.USER_STATUS_CHANGED, {
+            userId,
+            status: "offline",
+            lastSeen: new Date().toISOString(),
+          });
         }
-      });
+      }
     });
   });
 
   return io;
-};
-
-export const emitToUser = (io, userId, event, data) => {
-  if (onlineUsers.has(userId)) {
-    io.to(onlineUsers.get(userId)).emit(event, data);
-  }
 };

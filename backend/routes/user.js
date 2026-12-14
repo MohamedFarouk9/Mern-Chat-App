@@ -13,7 +13,11 @@ import {
 // all routes require auth
 
 import { authMiddleware } from "../middleware/authMiddleware.js";
-import { validateSearchUsers, validateUpdateProfile } from "../middleware/validator.js";
+import {
+  validateRespondFriendRequest,
+  validateSearchUsers,
+  validateUpdateProfile,
+} from "../middleware/validator.js";
 
 const router = express.Router();
 
@@ -30,7 +34,7 @@ router.get('/friends', getFriends);
 
 // friend requests
 router.post('/friend-request/:userId', sendFriendRequest);
-router.put('/friend-request/:requestId', respondToFriendRequest); // accept/decline
+router.put('/friend-request/:requestId', validateRespondFriendRequest, respondToFriendRequest); // accept/decline
 
 // block/unblock
 router.post('/block/:userId', blockUser);

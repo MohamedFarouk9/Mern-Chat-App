@@ -1,48 +1,57 @@
 import Notification from "../models/Notification.js";
+import logger from "./logger.js";
 
 /**
  * Create a notification
- * @param {string} userId - recipient user id
- * @param {string} type - 'message' | 'friend_request' | 'system'
- * @param {string} senderId - sender user id (optional)
- * @param {string} messageId - message id (optional)
  */
-
 export const createNotification = async (
   userId,
   type,
   senderId = null,
   messageId = null,
+  conversationId = null,
+  content = ""
 ) => {
   try {
-    return await Notification.create({ userId, type, senderId, messageId });
+    return await Notification.create({
+      userId,
+      type,
+      senderId,
+      messageId,
+      conversationId,
+      content,
+    });
   } catch (error) {
     logger.error("Error creating notification", error);
     throw error;
   }
 };
 
-/**
- * Create message notification
- */
 export const createMessageNotification = async (
   userId,
   senderId,
   messageId,
+  conversationId = null,
+  content = ""
 ) => {
-  return  await createNotification(userId, "message", senderId, messageId);
+  return createNotification(
+    userId,
+    "message",
+    senderId,
+    messageId,
+    conversationId,
+    content
+  );
 };
 
-/**
- * Create friend request notification
- */
-export const createFriendRequestNotification = async (userId, senderId) => {
-  return await createNotification(userId, "friend_request", senderId);
+export const createFriendRequestNotification = async (
+  userId,
+  senderId,
+  content = ""
+) => {
+  return createNotification(userId, "friend_request", senderId, null, null, content);
 };
 
-/**
- * Create system notification
- */
-export const createSystemNotification = async (userId, content) => {
-  return await createNotification(userId, "system", null, null);
+export const createSystemNotification = async (userId, content = "") => {
+  return createNotification(userId, "system", null, null, null, content);
 };

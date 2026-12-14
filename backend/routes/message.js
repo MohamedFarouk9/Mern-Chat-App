@@ -1,5 +1,6 @@
 import express from "express";
 import { authMiddleware } from "../middleware/authMiddleware.js";
+import { messageLimiter } from "../middleware/rateLimiter.js";
 import {
   addReaction,
   deleteMessage,
@@ -7,28 +8,34 @@ import {
   getConversation,
   getConversations,
   markAsRead,
+  markConversationAsRead,
   removeReaction,
   sendMessage,
 } from "../controllers/messageController.js";
-import { validateSendMessage } from "../middleware/validator.js";
+import {
+  validateEditMessage,
+  validateReaction,
+  validateSendMessage,
+} from "../middleware/validator.js";
 
 const router = express.Router();
 
-// all routes require auth
+// All routes require auth
 router.use(authMiddleware);
 
-//conversation routes
+// Conversation routes
 router.get("/conversations", getConversations);
 router.get("/conversation/:conversationId", getConversation);
+router.put("/conversation/:conversationId/read", markConversationAsRead);
 
-// messages
-router.post("/send", validateSendMessage, sendMessage);
-router.put("/:messageId", editMessage);
+// Messages
+router.post("/send", messageLimiter, validateSendMessage, sendMessage);
+router.put("/:messageId", validateEditMessage, editMessage);
 router.delete("/:messageId", deleteMessage);
 router.put("/:messageId/read", markAsRead);
 
-//reactions
-router.post("/:messageId/reaction", addReaction);
-router.delete("/:messageId/reaction", removeReaction);
+// Reactions
+router.post("/:messageId/reaction", validateReaction, addReaction);
+router.delete("/:messageId/reaction", validateReaction, removeReaction);
 
 export default router;

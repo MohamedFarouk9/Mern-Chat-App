@@ -1,14 +1,26 @@
-import { ERROR_MESSAGES, HTTP_STATUS } from "../config/constants.js";
+import { ERROR_MESSAGES, HTTP_STATUS, SOCKET_EVENTS } from "../config/constants.js";
 import User from "../models/User.js";
 import Notification from "../models/Notification.js";
+import { emitToUser } from "../socket/index.js";
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function isStandaloneTransactionError(error) {
+  return (
+    error?.code === 20 ||
+    error?.codeName === "IllegalOperation" ||
+    /Transaction numbers are only allowed/i.test(error?.message || "")
+  );
+}
 
 /* --------------------------------------------------------------------------
    get profile (own or another user's public profile)
    ------------------------------------------------------------------------- */
 export const getProfile = async (req, res, next) => {
   try {
-    const userId = req.params.userId || req.user.userId; // if userId param exists, get that profile, otherwise get own profile
-    const targetId = userId;
+    const targetId = req.params.userId || req.user.userId;
 
     const user = await User.findById(targetId);
     if (!user) {
@@ -17,7 +29,6 @@ export const getProfile = async (req, res, next) => {
         .json({ success: false, message: ERROR_MESSAGES.USER_NOT_FOUND });
     }
 
-    // check access (friends or self)
     if (targetId !== req.user.userId && !user.canAccess(req.user.userId)) {
       return res
         .status(HTTP_STATUS.FORBIDDEN)
@@ -45,11 +56,10 @@ export const updateProfile = async (req, res, next) => {
         .json({ success: false, message: ERROR_MESSAGES.USER_NOT_FOUND });
     }
 
-    // Update fields if provided
-    if (firstName) user.firstName = firstName;
-    if (lastName) user.lastName = lastName;
-    if (bio) user.bio = bio;
-    if (profileImage) user.profileImage = profileImage; // assume URL from Cloudinary
+    if (firstName !== undefined) user.firstName = firstName;
+    if (lastName !== undefined) user.lastName = lastName;
+    if (bio !== undefined) user.bio = bio;
+    if (profileImage !== undefined) user.profileImage = profileImage;
 
     await user.save();
     return res.json({
@@ -63,26 +73,31 @@ export const updateProfile = async (req, res, next) => {
 };
 
 /* --------------------------------------------------------------------------
-   search users
+   search users (ReDoS-safe, excludes self & users who blocked current user)
    ------------------------------------------------------------------------- */
 export const searchUsers = async (req, res, next) => {
   try {
-    const { query, limit = 10, page = 1 } = req.query;
-    const skip = (page - 1) * limit;
+    const { query, limit = 10, page = 1 } = req.validatedQuery || req.query;
+    const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 50);
+    const safePage = Math.max(parseInt(page, 10) || 1, 1);
+    const skip = (safePage - 1) * safeLimit;
+    const safePattern = escapeRegex(query.trim());
 
     const users = await User.find({
-      $or: [
-        { username: { $regex: query, $options: "i" } },
-        { firstName: { $regex: query, $options: "i" } },
-        { lastName: { $regex: query, $options: "i" } },
-      ],
+      _id: { $ne: req.user.userId },
+      blockedUsers: { $ne: req.user.userId },
       isActive: true,
+      $or: [
+        { username: { $regex: safePattern, $options: "i" } },
+        { firstName: { $regex: safePattern, $options: "i" } },
+        { lastName: { $regex: safePattern, $options: "i" } },
+      ],
     })
-      .select("username firstName lastName profileImage status") // only return public fields
-      .limit(limit)
+      .select("username firstName lastName profileImage status")
+      .limit(safeLimit)
       .skip(skip);
 
-    return res.json({ success: true, users, page, limit });
+    return res.json({ success: true, users, page: safePage, limit: safeLimit });
   } catch (error) {
     next(error);
   }
@@ -95,7 +110,7 @@ export const getFriends = async (req, res, next) => {
   try {
     const user = await User.findById(req.user.userId).populate(
       "friends",
-      "username firstName lastName profileImage status",
+      "username firstName lastName profileImage status lastSeen"
     );
     if (!user) {
       return res
@@ -111,12 +126,20 @@ export const getFriends = async (req, res, next) => {
 
 /* --------------------------------------------------------------------------
    send friend request
-------------------------------------------------------------------------- */
+   ------------------------------------------------------------------------- */
 export const sendFriendRequest = async (req, res, next) => {
   try {
     const { userId } = req.params;
-    const sender = await User.findById(req.user.userId);
-    const receiver = await User.findById(userId);
+    if (userId === req.user.userId) {
+      return res
+        .status(HTTP_STATUS.BAD_REQUEST)
+        .json({ success: false, message: ERROR_MESSAGES.SELF_ACTION_NOT_ALLOWED });
+    }
+
+    const [sender, receiver] = await Promise.all([
+      User.findById(req.user.userId),
+      User.findById(userId),
+    ]);
 
     if (!receiver || !receiver.isActive) {
       return res
@@ -124,13 +147,22 @@ export const sendFriendRequest = async (req, res, next) => {
         .json({ success: false, message: ERROR_MESSAGES.USER_NOT_FOUND });
     }
 
-    if (sender.friends.includes(userId)) {
+    const isBlocked =
+      sender.blockedUsers.some((id) => id.toString() === userId) ||
+      receiver.blockedUsers.some((id) => id.toString() === req.user.userId);
+
+    if (isBlocked) {
+      return res
+        .status(HTTP_STATUS.FORBIDDEN)
+        .json({ success: false, message: ERROR_MESSAGES.BLOCKED_USER });
+    }
+
+    if (sender.friends.some((id) => id.toString() === userId)) {
       return res
         .status(HTTP_STATUS.BAD_REQUEST)
         .json({ success: false, message: "Already friends" });
     }
 
-    // check if request already sent
     const existingRequest = await Notification.findOne({
       userId: receiver._id,
       senderId: sender._id,
@@ -143,12 +175,18 @@ export const sendFriendRequest = async (req, res, next) => {
         .json({ success: false, message: "Friend request already sent" });
     }
 
-    // create notification
-    await Notification.create({
+    const notification = await Notification.create({
       userId: receiver._id,
       senderId: sender._id,
       type: "friend_request",
+      content: `${sender.firstName} ${sender.lastName} sent you a friend request`,
     });
+
+    const io = req.app.get("io");
+    if (io) {
+      await notification.populate("senderId", "username firstName lastName profileImage");
+      emitToUser(io, receiver._id, SOCKET_EVENTS.NOTIFICATION_NEW, notification);
+    }
 
     return res.json({ success: true, message: "Friend request sent" });
   } catch (error) {
@@ -162,10 +200,11 @@ export const sendFriendRequest = async (req, res, next) => {
 export const respondToFriendRequest = async (req, res, next) => {
   try {
     const { requestId } = req.params;
-    const { action } = req.body; // "accept" or "decline"
-    const user = await User.findById(req.user.userId);
+    const { action } = req.body;
 
+    const user = await User.findById(req.user.userId);
     const notification = await Notification.findById(requestId);
+
     if (
       !notification ||
       notification.type !== "friend_request" ||
@@ -176,47 +215,71 @@ export const respondToFriendRequest = async (req, res, next) => {
         .json({ success: false, message: "Friend request not found" });
     }
 
-    // duplicate check to prevent accepting/declining same request multiple times !!!!
     if (notification.isRead) {
       return res
         .status(HTTP_STATUS.BAD_REQUEST)
         .json({ success: false, message: "Request already responded to" });
     }
 
-    if (action === "accept") {
-      // check if already friends
-      if (user.friends.includes(notification.senderId.toString())) {
-        return res
-          .status(HTTP_STATUS.BAD_REQUEST)
-          .json({ success: false, message: "Already friends" });
-      }
-
-      const session = await User.startSession();
-      session.startTransaction();
-      try {
-        user.friends.push(notification.senderId);
-        await user.save({ session });
-
-        const sender = await User.findById(notification.senderId).session(
-          session,
-        );
-        sender.friends.push(user._id);
-        await sender.save({ session });
-
-        // mark notification as read
-        notification.isRead = true;
-        await notification.save();
-
-        await session.commitTransaction();
-      } catch (error) {
-        await session.abortTransaction();
-        throw error;
-      } finally {
-        session.endSession();
-      }
+    if (action === "decline") {
+      notification.isRead = true;
+      await notification.save();
+      return res.json({ success: true, message: "Friend request declined" });
     }
 
-    return res.json({ success: true, message: `Friend request ${action}ed` });
+    if (user.friends.some((id) => id.toString() === notification.senderId.toString())) {
+      notification.isRead = true;
+      await notification.save();
+      return res
+        .status(HTTP_STATUS.BAD_REQUEST)
+        .json({ success: false, message: "Already friends" });
+    }
+
+    const session = await User.startSession();
+    try {
+      session.startTransaction();
+
+      await User.findByIdAndUpdate(
+        user._id,
+        { $addToSet: { friends: notification.senderId } },
+        { session }
+      );
+      await User.findByIdAndUpdate(
+        notification.senderId,
+        { $addToSet: { friends: user._id } },
+        { session }
+      );
+
+      notification.isRead = true;
+      await notification.save({ session });
+
+      await session.commitTransaction();
+    } catch (txError) {
+      try {
+        await session.abortTransaction();
+      } catch {
+        // Ignore abort error if transaction never started on standalone MongoDB
+      }
+
+      if (isStandaloneTransactionError(txError)) {
+        await Promise.all([
+          User.findByIdAndUpdate(user._id, {
+            $addToSet: { friends: notification.senderId },
+          }),
+          User.findByIdAndUpdate(notification.senderId, {
+            $addToSet: { friends: user._id },
+          }),
+        ]);
+        notification.isRead = true;
+        await notification.save();
+      } else {
+        throw txError;
+      }
+    } finally {
+      session.endSession();
+    }
+
+    return res.json({ success: true, message: "Friend request accepted" });
   } catch (error) {
     next(error);
   }
@@ -228,9 +291,15 @@ export const respondToFriendRequest = async (req, res, next) => {
 export const blockUser = async (req, res, next) => {
   try {
     const { userId } = req.params;
+    if (userId === req.user.userId) {
+      return res
+        .status(HTTP_STATUS.BAD_REQUEST)
+        .json({ success: false, message: ERROR_MESSAGES.SELF_ACTION_NOT_ALLOWED });
+    }
+
     const user = await User.findById(req.user.userId);
 
-    if (user.blockedUsers.includes(userId)) {
+    if (user.blockedUsers.some((id) => id.toString() === userId)) {
       return res
         .status(HTTP_STATUS.BAD_REQUEST)
         .json({ success: false, message: "User already blocked" });
@@ -250,7 +319,7 @@ export const blockUser = async (req, res, next) => {
    ------------------------------------------------------------------------- */
 export const unblockUser = async (req, res, next) => {
   try {
-    const { userId } = req.params; // user to unblock
+    const { userId } = req.params;
 
     await User.findByIdAndUpdate(req.user.userId, {
       $pull: { blockedUsers: userId },

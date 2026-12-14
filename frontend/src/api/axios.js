@@ -7,7 +7,7 @@ const api = axios.create({
   },
 });
 
-// Add a request interceptor to attach the auth token
+// Request interceptor: attach JWT access token
 api.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem('token');
@@ -16,7 +16,23 @@ api.interceptors.request.use(
     }
     return config;
   },
+  (error) => Promise.reject(error)
+);
+
+// Response interceptor: clear stale token on 401 outside auth login/register endpoints
+api.interceptors.response.use(
+  (response) => response,
   (error) => {
+    const status = error.response?.status;
+    const url = error.config?.url || '';
+    const isAuthAttempt =
+      url.includes('/api/auth/login') || url.includes('/api/auth/register');
+
+    if (status === 401 && !isAuthAttempt) {
+      localStorage.removeItem('token');
+      window.dispatchEvent(new Event('auth:unauthorized'));
+    }
+
     return Promise.reject(error);
   }
 );

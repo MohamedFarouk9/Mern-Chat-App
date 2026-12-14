@@ -1,86 +1,144 @@
-// Logger utility - SINGLETON PATTERN
+// Logger utility - SINGLETON PATTERN (Non-blocking WriteStream)
 // Single instance of logger used throughout entire application
-// Provides consistent logging format with timestamps and log levels
+// Provides consistent logging format with timestamps, levels, and safe serialization
 
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Create logs directory if it doesn't exist
-const logsDir = path.join(__dirname, '../logs');
-if (!fs.existsSync(logsDir)) {
-  fs.mkdirSync(logsDir, { recursive: true });
+const LOG_LEVELS = {
+  debug: 0,
+  info: 1,
+  warn: 2,
+  error: 3,
+};
+
+const logsDir = path.join(__dirname, "../logs");
+let logStream = null;
+
+function ensureStream() {
+  if (logStream && !logStream.destroyed) {
+    return logStream;
+  }
+
+  try {
+    if (!fs.existsSync(logsDir)) {
+      fs.mkdirSync(logsDir, { recursive: true });
+    }
+    const logFile = process.env.LOG_FILE
+      ? path.resolve(process.env.LOG_FILE)
+      : path.join(logsDir, "app.log");
+
+    logStream = fs.createWriteStream(logFile, { flags: "a" });
+    logStream.on("error", (err) => {
+      console.error("Logger stream error:", err.message);
+    });
+  } catch (err) {
+    console.error("Failed to initialize log stream:", err.message);
+    logStream = null;
+  }
+
+  return logStream;
 }
 
-const logFile = path.join(logsDir, 'app.log');
+function getCurrentLevel() {
+  const configured = (process.env.LOG_LEVEL || "").toLowerCase();
+  if (configured in LOG_LEVELS) {
+    return LOG_LEVELS[configured];
+  }
+  return process.env.NODE_ENV === "development" ? LOG_LEVELS.debug : LOG_LEVELS.info;
+}
 
-// Singleton logger instance
+function safeSerialize(data) {
+  if (data === undefined || data === null || data === "") return "";
+
+  if (data instanceof Error) {
+    return JSON.stringify({
+      name: data.name,
+      message: data.message,
+      stack: data.stack,
+    });
+  }
+
+  const seen = new WeakSet();
+  try {
+    return JSON.stringify(data, (key, value) => {
+      if (value instanceof Error) {
+        return { name: value.name, message: value.message, stack: value.stack };
+      }
+      if (typeof value === "object" && value !== null) {
+        if (seen.has(value)) return "[Circular]";
+        seen.add(value);
+      }
+      return value;
+    });
+  } catch {
+    return String(data);
+  }
+}
+
+function writeLog(levelName, prefix, message, data, consoleFn) {
+  const level = LOG_LEVELS[levelName] ?? LOG_LEVELS.info;
+  if (level < getCurrentLevel()) return;
+
+  const timestamp = new Date().toISOString();
+  const serialized = safeSerialize(data);
+  const logMessage = `[${timestamp}] ${prefix}: ${message}${serialized ? ` ${serialized}` : ""}`;
+
+  consoleFn(logMessage);
+
+  const stream = ensureStream();
+  if (stream && stream.writable) {
+    stream.write(logMessage + "\n");
+  }
+}
+
 const logger = {
-  /**
-   * Log info level messages (general information)
-   * @param {string} message - Message to log
-   * @param {any} data - Optional additional data
-   */
-  info: (message, data = '') => {
-    const timestamp = new Date().toISOString();
-    const logMessage = `[${timestamp}] ℹ️  INFO: ${message} ${data ? JSON.stringify(data) : ''}`;
-    console.log(logMessage);
-    fs.appendFileSync(logFile, logMessage + '\n');
+  info: (message, data = "") => {
+    writeLog("info", "ℹ️  INFO", message, data, console.log);
   },
 
-  /**
-   * Log error level messages (errors that need attention)
-   * @param {string} message - Error message
-   * @param {Error} error - Error object or string
-   */
-  error: (message, error = '') => {
-    const timestamp = new Date().toISOString();
-    const errorMsg = error?.message || error;
-    const logMessage = `[${timestamp}] ❌ ERROR: ${message} - ${errorMsg}`;
-    console.error(logMessage);
-    fs.appendFileSync(logFile, logMessage + '\n');
+  error: (message, error = "") => {
+    writeLog("error", "❌ ERROR", message, error, console.error);
   },
 
-  /**
-   * Log warning level messages (warnings that should be noted)
-   * @param {string} message - Warning message
-   * @param {any} data - Optional additional data
-   */
-  warn: (message, data = '') => {
-    const timestamp = new Date().toISOString();
-    const logMessage = `[${timestamp}] ⚠️  WARN: ${message} ${data ? JSON.stringify(data) : ''}`;
-    console.warn(logMessage);
-    fs.appendFileSync(logFile, logMessage + '\n');
+  warn: (message, data = "") => {
+    writeLog("warn", "⚠️  WARN", message, data, console.warn);
   },
 
-  /**
-   * Log debug level messages (only in development mode)
-   * @param {string} message - Debug message
-   * @param {any} data - Optional additional data
-   */
-  debug: (message, data = '') => {
-    if (process.env.NODE_ENV === 'development') {
-      const timestamp = new Date().toISOString();
-      const logMessage = `[${timestamp}] 🐛 DEBUG: ${message} ${data ? JSON.stringify(data) : ''}`;
-      console.log(logMessage);
-      fs.appendFileSync(logFile, logMessage + '\n');
-    }
+  debug: (message, data = "") => {
+    writeLog("debug", "🐛 DEBUG", message, data, console.log);
   },
 
-  /**
-   * Log success messages
-   * @param {string} message - Success message
-   * @param {any} data - Optional additional data
-   */
-  success: (message, data = '') => {
-    const timestamp = new Date().toISOString();
-    const logMessage = `[${timestamp}] ✅ SUCCESS: ${message} ${data ? JSON.stringify(data) : ''}`;
-    console.log(logMessage);
-    fs.appendFileSync(logFile, logMessage + '\n');
+  success: (message, data = "") => {
+    writeLog("info", "✅ SUCCESS", message, data, console.log);
   },
 };
+
+export const flushLogs = () =>
+  new Promise((resolve) => {
+    if (!logStream || logStream.destroyed || !logStream.writable) {
+      return resolve();
+    }
+    logStream.once("drain", resolve);
+    if (!logStream.writableNeedDrain) {
+      resolve();
+    }
+  });
+
+export const closeLogger = () =>
+  new Promise((resolve) => {
+    if (!logStream || logStream.destroyed) {
+      logStream = null;
+      return resolve();
+    }
+    logStream.end(() => {
+      logStream = null;
+      resolve();
+    });
+  });
 
 export default logger;

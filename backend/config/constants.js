@@ -36,6 +36,10 @@ export const ERROR_MESSAGES = {
   INVALID_GOOGLE_TOKEN: "Invalid Google token",
   PASSWORDS_DO_NOT_MATCH: "New password and confirm password do not match",
   FILE_TOO_LARGE: "File size must be less than 5MB",
+  ACCESS_DENIED: "Access denied",
+  BLOCKED_USER: "Action cannot be completed because one of the users is blocked",
+  CONVERSATION_NOT_FOUND: "Conversation not found",
+  SELF_ACTION_NOT_ALLOWED: "You cannot perform this action on yourself",
 };
 
 
@@ -103,12 +107,17 @@ export const SOCKET_EVENTS = {
     USER_ONLINE: "user:online",
     USER_OFFLINE: "user:offline",
     USER_STATUS_CHANGED: "user:status-changed",
+    ONLINE_USERS_LIST: "users:online",
 
     // Messaging events
     MESSAGE_SEND: "message:send",
     MESSAGE_RECEIVE: "message:receive",
     MESSAGE_DELIVERED: "message:delivered",
     MESSAGE_READ: "message:read",
+    MESSAGE_EDITED: "message:edited",
+    MESSAGE_DELETED: "message:deleted",
+    MESSAGE_REACTION: "message:reaction",
+    CONVERSATION_READ: "conversation:read",
 
     // Typing events
     USER_TYPING: "user:typing",

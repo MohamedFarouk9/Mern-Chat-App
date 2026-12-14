@@ -30,7 +30,13 @@ const messageSchema = new mongoose.Schema(
     // Message Content
     content: {
       type: String,
-      required: [true, "Message content is required"],
+      required: [
+        function () {
+          return this.messageType === MESSAGE_TYPES.TEXT && !this.imageUrl && !this.fileUrl;
+        },
+        "Message content is required",
+      ],
+      default: "",
       maxlength: [5000, "Message cannot exceed 5000 characters"],
       trim: true,
     },
@@ -117,11 +123,14 @@ const messageSchema = new mongoose.Schema(
   },
   {
     timestamps: true, // createdAt, updatedAt
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
   },
 );
 
 // Index for faster queries
-messageSchema.index({ conversationId: 1, createdAt: -1 }); // -1 for Descendinga order
+messageSchema.index({ conversationId: 1, createdAt: -1 }); // -1 for Descending order
+messageSchema.index({ conversationId: 1, receiverId: 1, status: 1 });
 messageSchema.index({ senderId: 1 });
 messageSchema.index({ receiverId: 1 });
 messageSchema.index({ status: 1 });

@@ -1,6 +1,6 @@
 // Conversation Model Schema
-// Represents a chat conversation between two users
-// Stores latest message and participant info
+// Represents a chat conversation between two users (or group in future)
+// Uses deterministic directKey for unique 1-on-1 conversations
 
 import mongoose from "mongoose";
 import logger from "../utils/logger.js";
@@ -16,6 +16,12 @@ const conversationSchema = new mongoose.Schema(
       },
     ],
 
+    // Deterministic sorted key "<userId1>:<userId2>" for 1-on-1 direct chats
+    directKey: {
+      type: String,
+      default: undefined,
+    },
+
     // Reference to last message
     lastMessage: {
       type: mongoose.Schema.Types.ObjectId,
@@ -26,10 +32,10 @@ const conversationSchema = new mongoose.Schema(
     // Last message timestamp (for sorting conversations)
     lastMessageTime: {
       type: Date,
-      default: new Date(),
+      default: Date.now,
     },
 
-    // Conversation name (for group chats in future)
+    // Conversation name (for group chats)
     name: {
       type: String,
       default: null,
@@ -41,7 +47,7 @@ const conversationSchema = new mongoose.Schema(
       default: null,
     },
 
-    // Conversation type (for future multi-user support)
+    // Conversation type
     type: {
       type: String,
       enum: ["direct", "group"],
@@ -81,31 +87,28 @@ const conversationSchema = new mongoose.Schema(
   }
 );
 
-// Compound index for finding conversation between two users
-// Ensures uniqueness for 1-on-1 chats
+// Partial unique index on directKey (only applies to direct chats where directKey is a string)
 conversationSchema.index(
-  { participants: 1 },
+  { directKey: 1 },
   {
     unique: true,
-    sparse: true, // Allow null values
-    name: "unique_participants_direct_chat",
+    partialFilterExpression: { directKey: { $type: "string" } },
+    name: "unique_direct_conversation_key",
   }
 );
 
-// Index for sorting conversations by latest message
+// Compound index for user conversations sorted by latest message
+conversationSchema.index({ participants: 1, lastMessageTime: -1 });
 conversationSchema.index({ lastMessageTime: -1 });
 
-// Index for user's conversations
-conversationSchema.index({ "participants._id": 1 });
-
-// Pre-save: Ensure 2 participants are sorted for consistency
-conversationSchema.pre("save", function (next) {
+// Pre-validate: Ensure direct chat participants are sorted and directKey is computed
+conversationSchema.pre("validate", function (next) {
   try {
     if (this.type === "direct" && this.participants.length === 2) {
-      // Sort participants for consistency
-      this.participants.sort((a, b) => {
-        return a.toString().localeCompare(b.toString());
-      });
+      this.participants.sort((a, b) =>
+        a.toString().localeCompare(b.toString())
+      );
+      this.directKey = this.participants.map((p) => p.toString()).join(":");
     }
     next();
   } catch (error) {
@@ -113,37 +116,49 @@ conversationSchema.pre("save", function (next) {
   }
 });
 
-// Static method: Find or create conversation between two users
+// Static method: Atomically find or create conversation between two users
 conversationSchema.statics.findOrCreateConversation = async function (
   userId1,
   userId2
 ) {
   try {
-    // Ensure consistent order
-    const participants = [userId1, userId2].sort((a, b) =>
-      a.toString().localeCompare(b.toString())
-    );
+    const participants = [userId1, userId2]
+      .map((id) => new mongoose.Types.ObjectId(id.toString()))
+      .sort((a, b) => a.toString().localeCompare(b.toString()));
 
-    // Find existing conversation
-    let conversation = await this.findOne({
-      participants: { $all: participants },
-      type: "direct",
-    });
+    const directKey = participants.map((p) => p.toString()).join(":");
 
-    // Create if doesn't exist
-    if (!conversation) {
-      logger.debug("Creating new conversation", { participants });
-      conversation = await this.create({
-        participants,
-        type: "direct",
-        metadata: {
-          createdBy: userId1,
+    const conversation = await this.findOneAndUpdate(
+      { directKey },
+      {
+        $setOnInsert: {
+          participants,
+          directKey,
+          type: "direct",
+          lastMessageTime: new Date(),
+          metadata: {
+            createdBy: userId1,
+          },
         },
-      });
-    }
+      },
+      {
+        upsert: true,
+        new: true,
+        setDefaultsOnInsert: true,
+      }
+    );
 
     return conversation;
   } catch (error) {
+    // Handle rare race condition on upsert if another request inserted simultaneously
+    if (error.code === 11000) {
+      const sorted = [userId1.toString(), userId2.toString()].sort((a, b) =>
+        a.localeCompare(b)
+      );
+      const directKey = sorted.join(":");
+      const existing = await this.findOne({ directKey });
+      if (existing) return existing;
+    }
     logger.error("Error finding or creating conversation", error);
     throw error;
   }
@@ -153,31 +168,31 @@ conversationSchema.statics.findOrCreateConversation = async function (
 conversationSchema.statics.getUserConversations = function (userId) {
   return this.find({
     participants: userId,
-    archivedBy: { $ne: userId }, // Not archived by this user
+    archivedBy: { $ne: userId },
   })
-    .populate("participants", "username firstName lastName profileImage status")
+    .populate("participants", "username firstName lastName profileImage status lastSeen")
     .populate("lastMessage")
-    .sort({ lastMessageTime: -1 }); // Most recent first
+    .sort({ lastMessageTime: -1 });
 };
 
 // Method: Toggle mute for user
 conversationSchema.methods.toggleMute = function (userId) {
-  const index = this.mutedBy.indexOf(userId);
+  const index = this.mutedBy.findIndex((id) => id.toString() === userId.toString());
   if (index > -1) {
-    this.mutedBy.splice(index, 1); // Remove (unmute)
+    this.mutedBy.splice(index, 1);
   } else {
-    this.mutedBy.push(userId); // Add (mute)
+    this.mutedBy.push(userId);
   }
   return this.save();
 };
 
 // Method: Toggle archive for user
 conversationSchema.methods.toggleArchive = function (userId) {
-  const index = this.archivedBy.indexOf(userId);
+  const index = this.archivedBy.findIndex((id) => id.toString() === userId.toString());
   if (index > -1) {
-    this.archivedBy.splice(index, 1); // Remove (unarchive)
+    this.archivedBy.splice(index, 1);
   } else {
-    this.archivedBy.push(userId); // Add (archive)
+    this.archivedBy.push(userId);
   }
   return this.save();
 };

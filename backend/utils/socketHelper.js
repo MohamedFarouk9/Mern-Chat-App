@@ -1,31 +1,16 @@
-/**
- * Emit notification to user
- * Call from controllers when creating notifications
- */
+import { SOCKET_EVENTS } from "../config/constants.js";
+import { emitToUser } from "../socket/index.js";
 
-//Go through every currently connected user.
-//Find the one whose userId matches. Send them a notification.
+/**
+ * Emit notification to user across all connected devices/tabs
+ */
 export const emitNotificationToUser = (io, userId, notification) => {
-  const userSocketId = io.sockets.sockets;
-  //
-  for (const [socketId, socket] of userSocketId) {
-    if (socket.userId === userId) {
-      socket.emit("newNotification:new", notification);
-    }
-  }
+  emitToUser(io, userId, SOCKET_EVENTS.NOTIFICATION_NEW, notification);
 };
 
 /**
- * Emit message to receiver
+ * Emit message to receiver across all connected devices/tabs
  */
-
-//Go through every connected user. Find the message receiver.
-//Push the message directly to their screen in real-time
 export const emitMessageToReceiver = (io, receiverId, message) => {
-  const userSockets = io.sockets.sockets;
-  for (const [socketId, socket] of userSockets) {
-    if (socket.userId === receiverId) {
-      socket.emit('message:receive', message);
-    }
-  }
+  emitToUser(io, receiverId, SOCKET_EVENTS.MESSAGE_RECEIVE, message);
 };
