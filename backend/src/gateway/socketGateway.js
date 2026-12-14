@@ -177,17 +177,27 @@ export const initSocket = async (server) => {
   });
 
   /* --------------------------------------------------------------------------
-     Socket Middleware: Authenticate connection using strict access JWT
+     Socket Middleware: Authenticate user via strict access JWT OR scoped guest widgetKey
      -------------------------------------------------------------------------- */
   io.use((socket, next) => {
     try {
       const token = socket.handshake.auth?.token;
+      const widgetKey = socket.handshake.auth?.widgetKey;
+
+      if (!token && typeof widgetKey === "string" && widgetKey.trim()) {
+        /** @type {any} */ (socket).isWidgetGuest = true;
+        /** @type {any} */ (socket).widgetKey = widgetKey.trim().slice(0, 64);
+        /** @type {any} */ (socket).userId = `guest:${socket.id}`;
+        return next();
+      }
+
       if (!token) {
         return next(new Error("Missing authentication token"));
       }
 
       const decoded = verifyToken(token, "access");
       /** @type {any} */ (socket).userId = decoded.userId.toString();
+      /** @type {any} */ (socket).isWidgetGuest = false;
       logger.debug("Socket authenticated", {
         userId: /** @type {any} */ (socket).userId,
         socketId: socket.id,
@@ -204,8 +214,34 @@ export const initSocket = async (server) => {
      -------------------------------------------------------------------------- */
   io.on(SOCKET_EVENTS.CONNECT, async (socket) => {
     const userId = /** @type {any} */ (socket).userId;
+    const isWidgetGuest = Boolean(/** @type {any} */ (socket).isWidgetGuest);
     socketMetrics.activeSockets += 1;
     socketMetrics.totalConnections += 1;
+
+    // Guest embeddable widget sockets are strictly sandboxed to `widget:<key>` rooms only
+    if (isWidgetGuest) {
+      const defaultKey = /** @type {any} */ (socket).widgetKey;
+      if (defaultKey) {
+        socket.join(`widget:${defaultKey}`);
+      }
+
+      socket.on(SOCKET_EVENTS.WIDGET_JOIN, (data) => {
+        socketMetrics.totalEvents += 1;
+        const key = String(data?.widgetKey || "").trim().slice(0, 64);
+        if (key) socket.join(`widget:${key}`);
+      });
+
+      socket.on(SOCKET_EVENTS.WIDGET_LEAVE, (data) => {
+        socketMetrics.totalEvents += 1;
+        const key = String(data?.widgetKey || "").trim().slice(0, 64);
+        if (key) socket.leave(`widget:${key}`);
+      });
+
+      socket.on(SOCKET_EVENTS.DISCONNECT, () => {
+        socketMetrics.activeSockets = Math.max(0, socketMetrics.activeSockets - 1);
+      });
+      return;
+    }
 
     logger.debug("User connected", { userId, socketId: socket.id });
 

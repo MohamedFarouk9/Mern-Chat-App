@@ -158,6 +158,8 @@ export const getHttpMetrics = () => {
  * @param {Record<string, any>} [context.backpressureMetrics] - Hot-Room Backpressure counters.
  * @param {Record<string, any>} [context.queueMetrics] - BullMQ / Async Queue counters.
  * @param {Record<string, any>} [context.mediaMetrics] - LiveKit SFU room/participant counters.
+ * @param {Record<string, any>} [context.forumMetrics] - Forum ZSET feed counters.
+ * @param {Record<string, any>} [context.widgetMetrics] - Embeddable widget counters.
  * @returns {string} Prometheus plain-text metrics payload.
  */
 export const renderPrometheusMetrics = ({
@@ -168,6 +170,8 @@ export const renderPrometheusMetrics = ({
   backpressureMetrics,
   queueMetrics,
   mediaMetrics,
+  forumMetrics,
+  widgetMetrics,
 }) => {
   const snapshot = getHttpMetrics();
   const tierCode =
@@ -249,6 +253,18 @@ export const renderPrometheusMetrics = ({
     "# HELP pulsemesh_media_webhooks_total Total LiveKit SFU webhooks verified and processed",
     "# TYPE pulsemesh_media_webhooks_total counter",
     `pulsemesh_media_webhooks_total ${mediaMetrics?.webhooksProcessed || 0}`,
+    "# HELP pulsemesh_forum_posts_total Total forum thread posts created",
+    "# TYPE pulsemesh_forum_posts_total counter",
+    `pulsemesh_forum_posts_total ${forumMetrics?.postsCreated || 0}`,
+    "# HELP pulsemesh_forum_zset_hits_total Total Redis/memory ZSET sorted ranking lookups",
+    "# TYPE pulsemesh_forum_zset_hits_total counter",
+    `pulsemesh_forum_zset_hits_total ${forumMetrics?.zsetHits || 0}`,
+    "# HELP pulsemesh_widget_sdk_loads_total Total external pulsemesh-widget.js SDK script loads",
+    "# TYPE pulsemesh_widget_sdk_loads_total counter",
+    `pulsemesh_widget_sdk_loads_total ${widgetMetrics?.sdkLoads || 0}`,
+    "# HELP pulsemesh_widget_messages_total Total messages posted via embeddable widget",
+    "# TYPE pulsemesh_widget_messages_total counter",
+    `pulsemesh_widget_messages_total ${widgetMetrics?.widgetMessagesSent || 0}`,
   ];
 
   return lines.join("\n") + "\n";

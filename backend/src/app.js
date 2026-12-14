@@ -22,6 +22,8 @@ import { getOnlineUsersCount } from "./gateway/presenceService.js";
 import { getBackpressureMetrics } from "./gateway/backpressureEngine.js";
 import { getQueueMetrics } from "./infra/queue.js";
 import { getMediaMetrics } from "./modules/media/mediaRoomState.js";
+import { getForumMetrics } from "./modules/forum/forumFeedCache.js";
+import { getWidgetMetrics } from "./modules/widget/widget.service.js";
 import authRoutes from "./modules/auth/auth.routes.js";
 import userRoutes from "./modules/users/user.routes.js";
 import messageRoutes from "./modules/messaging/message.routes.js";
@@ -29,6 +31,8 @@ import notificationRoutes from "./modules/notifications/notification.routes.js";
 import friendRoutes from "./modules/friends/friend.routes.js";
 import guildRoutes from "./modules/guilds/guild.routes.js";
 import mediaRoutes from "./modules/media/media.routes.js";
+import forumRoutes from "./modules/forum/forum.routes.js";
+import widgetRoutes from "./modules/widget/widget.routes.js";
 
 /**
  * Guards `/api/metrics` and `/metrics` in production when `METRICS_TOKEN` is configured.
@@ -102,6 +106,8 @@ export const createApp = () => {
   app.use("/api/friend", friendRoutes);
   app.use("/api/guilds", guildRoutes);
   app.use("/api/media", mediaRoutes);
+  app.use("/api/forum", forumRoutes);
+  app.use("/api/widget", widgetRoutes);
 
   // Fast Liveness Probe
   app.get("/api/health", (_req, res) => {
@@ -160,6 +166,8 @@ export const createApp = () => {
     const backpressure = getBackpressureMetrics();
     const queues = getQueueMetrics();
     const media = await getMediaMetrics();
+    const forum = getForumMetrics();
+    const widget = getWidgetMetrics();
 
     res.json({
       app: APP_NAME,
@@ -168,6 +176,8 @@ export const createApp = () => {
       backpressure,
       queues,
       media,
+      forum,
+      widget,
       presence: {
         onlineUsersCount,
         backend: redisReady ? "redis" : "memory",
@@ -188,6 +198,8 @@ export const createApp = () => {
     const backpressureMetrics = getBackpressureMetrics();
     const queueMetrics = getQueueMetrics();
     const mediaMetrics = await getMediaMetrics();
+    const forumMetrics = getForumMetrics();
+    const widgetMetrics = getWidgetMetrics();
 
     const body = renderPrometheusMetrics({
       socketMetrics,
@@ -197,6 +209,8 @@ export const createApp = () => {
       backpressureMetrics,
       queueMetrics,
       mediaMetrics,
+      forumMetrics,
+      widgetMetrics,
     });
 
     res.setHeader("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
