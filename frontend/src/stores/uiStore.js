@@ -1,12 +1,12 @@
 import { create } from 'zustand';
+import { appStorage, STORAGE_KEYS } from '../core/storage/storageAdapter';
 
 /**
- * Resolves initial UI theme from localStorage and applies it to `document.documentElement`.
+ * Resolves initial UI theme via `appStorage` and applies it to `document.documentElement`.
  * @returns {'dark' | 'light'}
  */
 function getInitialTheme() {
-  const saved =
-    typeof window !== 'undefined' ? localStorage.getItem('pulsemesh-theme') : null;
+  const saved = appStorage.get(STORAGE_KEYS.THEME);
   const theme = saved === 'light' ? 'light' : 'dark';
   if (typeof document !== 'undefined') {
     document.documentElement.dataset.theme = theme;
@@ -15,20 +15,33 @@ function getInitialTheme() {
 }
 
 /**
+ * Resolves initial compact message density preference via `appStorage`.
+ * @returns {boolean}
+ */
+function getInitialCompactMode() {
+  return appStorage.get(STORAGE_KEYS.COMPACT_MODE) === 'true';
+}
+
+/**
  * Client UI State Store (ISP: isolated from server/domain chat data).
- * Manages workspace navigation, theme preference, active composer modes, and drawers/modals.
+ * Manages workspace navigation (`dms` | `friends` | `guild`), theme & density preferences,
+ * command palette (`Ctrl+K`), keyboard shortcuts (`Ctrl+/`), composer modes, and drawers/modals.
  */
 export const useUiStore = create((set) => ({
   theme: getInitialTheme(),
-  activeNav: 'dms', // 'dms' | 'friends'
+  compactMode: getInitialCompactMode(),
+  activeNav: 'dms', // 'dms' | 'friends' | 'guild'
   mobileSidebarOpen: false,
   contactDrawerOpen: false,
   notificationsOpen: false,
   diagnosticsOpen: false,
+  commandPaletteOpen: false,
+  shortcutsModalOpen: false,
+  createGuildModalOpen: false,
   profileModalOpen: false,
   newChatModalOpen: false,
   liveStageModalOpen: false,
-  liveStageMode: 'voice', // 'voice' | 'video' | 'stage'
+  liveStageMode: 'voice',
   replyingTo: null,
   editingMessage: null,
   chatSearchOpen: false,
@@ -38,17 +51,29 @@ export const useUiStore = create((set) => ({
   toggleTheme: () =>
     set((state) => {
       const next = state.theme === 'dark' ? 'light' : 'dark';
-      localStorage.setItem('pulsemesh-theme', next);
-      document.documentElement.dataset.theme = next;
+      appStorage.set(STORAGE_KEYS.THEME, next);
+      if (typeof document !== 'undefined') {
+        document.documentElement.dataset.theme = next;
+      }
       return { theme: next };
     }),
 
   /** Sets explicit theme ('dark' | 'light'). */
   setTheme: (theme) => {
-    localStorage.setItem('pulsemesh-theme', theme);
-    document.documentElement.dataset.theme = theme;
+    appStorage.set(STORAGE_KEYS.THEME, theme);
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.theme = theme;
+    }
     set({ theme });
   },
+
+  /** Toggles compact message bubble density and persists via `appStorage`. */
+  toggleCompactMode: () =>
+    set((state) => {
+      const next = !state.compactMode;
+      appStorage.set(STORAGE_KEYS.COMPACT_MODE, String(next));
+      return { compactMode: next };
+    }),
 
   setActiveNav: (activeNav) => set({ activeNav }),
   setMobileSidebarOpen: (mobileSidebarOpen) => set({ mobileSidebarOpen }),
@@ -56,6 +81,14 @@ export const useUiStore = create((set) => ({
   setNotificationsOpen: (notificationsOpen) => set({ notificationsOpen }),
   setDiagnosticsOpen: (diagnosticsOpen) => set({ diagnosticsOpen }),
   toggleDiagnostics: () => set((s) => ({ diagnosticsOpen: !s.diagnosticsOpen })),
+  setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+  toggleCommandPalette: () =>
+    set((s) => ({ commandPaletteOpen: !s.commandPaletteOpen })),
+  setShortcutsModalOpen: (shortcutsModalOpen) => set({ shortcutsModalOpen }),
+  toggleShortcutsModal: () =>
+    set((s) => ({ shortcutsModalOpen: !s.shortcutsModalOpen })),
+  setCreateGuildModalOpen: (createGuildModalOpen) =>
+    set({ createGuildModalOpen }),
   setProfileModalOpen: (profileModalOpen) => set({ profileModalOpen }),
   setNewChatModalOpen: (newChatModalOpen) => set({ newChatModalOpen }),
   openLiveStageModal: (liveStageMode = 'voice') =>

@@ -2,10 +2,10 @@
  * Axios HTTP Transport Adapter
  *
  * Integrates:
- * 1. Automatic JWT Bearer attachment
+ * 1. Automatic JWT Bearer attachment via `appStorage` (DIP)
  * 2. Client-side CircuitBreaker gating (trips ONLY on 5xx / network errors, never 4xx)
  * 3. Audit trail logging for resilience transitions
- * 4. Global 401 unauthorized session cleanup event
+ * 4. Decoupled `eventBus` notification on 401 session expiration
  */
 
 import axios from 'axios';
@@ -14,6 +14,8 @@ import {
   CircuitOpenError,
 } from '../core/resilience/CircuitBreaker';
 import { AUDIT_CATEGORIES, logAudit } from '../core/audit/auditLogger';
+import { APP_EVENTS, eventBus } from '../core/events/eventBus';
+import { appStorage, STORAGE_KEYS } from '../core/storage/storageAdapter';
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000',
@@ -23,7 +25,6 @@ const api = axios.create({
   },
 });
 
-// Request interceptor: gate via CircuitBreaker & attach JWT token
 api.interceptors.request.use(
   (config) => {
     const check = apiCircuitBreaker.canExecute();
@@ -37,7 +38,7 @@ api.interceptors.request.use(
       return Promise.reject(new CircuitOpenError(check.retryAfterMs));
     }
 
-    const token = localStorage.getItem('token');
+    const token = appStorage.get(STORAGE_KEYS.TOKEN);
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -46,7 +47,6 @@ api.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Response interceptor: update CircuitBreaker health & handle 401 expiration
 api.interceptors.response.use(
   (response) => {
     apiCircuitBreaker.recordSuccess();
@@ -60,7 +60,6 @@ api.interceptors.response.use(
     const status = error.response?.status;
     const url = error.config?.url || '';
 
-    // Trip CircuitBreaker ONLY on 5xx server faults or network/timeout failures
     if (!error.response || status >= 500) {
       const reason = error.response
         ? `HTTP ${status} on ${url}`
@@ -76,7 +75,6 @@ api.interceptors.response.use(
         });
       }
     } else {
-      // 4xx responses prove the backend is reachable and healthy
       apiCircuitBreaker.recordSuccess();
     }
 
@@ -84,14 +82,14 @@ api.interceptors.response.use(
       url.includes('/api/auth/login') || url.includes('/api/auth/register');
 
     if (status === 401 && !isAuthAttempt) {
-      localStorage.removeItem('token');
+      appStorage.remove(STORAGE_KEYS.TOKEN);
       logAudit({
         category: AUDIT_CATEGORIES.AUTH,
         action: 'SESSION_EXPIRED_401',
         status: 'warn',
         meta: { url },
       });
-      window.dispatchEvent(new Event('auth:unauthorized'));
+      eventBus.emit(APP_EVENTS.AUTH_UNAUTHORIZED);
     }
 
     return Promise.reject(error);
