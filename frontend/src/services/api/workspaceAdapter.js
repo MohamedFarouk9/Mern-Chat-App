@@ -1,10 +1,12 @@
+import { appStorage, STORAGE_KEYS } from '../../core/storage/storageAdapter.js';
+
 /**
  * Workspace & Guild Repository Adapter (Adapter + Liskov Substitution Principles)
  *
  * Defines a clean async contract (`getGuilds`, `getGuildChannels`, `getGuildMembers`,
  * `getChannelMessages`, `sendChannelMessage`, `createChannel`, `createGuild`, `joinGuildByInvite`)
- * backed by a stateful local sandbox store so Discord-style Guilds, Channels, and Live Stages
- * work immediately on the frontend, and can swap 1-for-1 to Phase 3/4 REST + LiveKit endpoints.
+ * backed by `createHybridWorkspaceAdapter()` (connecting to Phase 3 `/api/guilds` REST APIs when
+ * authenticated while preserving instant local sandbox fallback for demo/offline rooms).
  */
 
 const SEED_GUILDS = [
@@ -350,5 +352,144 @@ export function createLocalWorkspaceAdapter() {
   };
 }
 
-/** Default workspace adapter instance (swappable in Phase 3/4 via DIP). */
-export const workspaceAdapter = createLocalWorkspaceAdapter();
+const OBJECT_ID_REGEX = /^[0-9a-fA-F]{24}$/;
+
+/**
+ * Resolves Axios API client lazily inside browser contexts so pure Node unit tests
+ * importing `createLocalWorkspaceAdapter()` never trigger `import.meta.env` errors.
+ */
+async function getHttpClient() {
+  const token = appStorage.get(STORAGE_KEYS.TOKEN);
+  if (!token || typeof window === 'undefined') return null;
+  const mod = await import('../../api/axios.js');
+  return mod.default;
+}
+
+/**
+ * Hybrid Guild Repository Adapter:
+ * Routes persisted MongoDB ObjectId guilds/channels to Phase 3 REST endpoints (`/api/guilds`),
+ * while keeping seeded demo guilds (`guild-eng`, `guild-live`) and offline environments responsive.
+ */
+export function createHybridWorkspaceAdapter() {
+  const local = createLocalWorkspaceAdapter();
+
+  return {
+    async getGuilds() {
+      const demoGuilds = await local.getGuilds();
+      try {
+        const api = await getHttpClient();
+        if (!api) return demoGuilds;
+        const { data } = await api.get('/api/guilds');
+        const remote = Array.isArray(data?.guilds) ? data.guilds : [];
+        return remote.length > 0 ? [...remote, ...demoGuilds] : demoGuilds;
+      } catch {
+        return demoGuilds;
+      }
+    },
+
+    async getGuildChannels(guildId) {
+      if (!OBJECT_ID_REGEX.test(String(guildId || ''))) {
+        return local.getGuildChannels(guildId);
+      }
+      try {
+        const api = await getHttpClient();
+        if (!api) return local.getGuildChannels(guildId);
+        const { data } = await api.get(`/api/guilds/${guildId}/channels`);
+        return data?.channels || [];
+      } catch {
+        return local.getGuildChannels(guildId);
+      }
+    },
+
+    async getGuildMembers(guildId) {
+      if (!OBJECT_ID_REGEX.test(String(guildId || ''))) {
+        return local.getGuildMembers(guildId);
+      }
+      try {
+        const api = await getHttpClient();
+        if (!api) return local.getGuildMembers(guildId);
+        const { data } = await api.get(`/api/guilds/${guildId}/members`);
+        return data?.members || [];
+      } catch {
+        return local.getGuildMembers(guildId);
+      }
+    },
+
+    async getChannelMessages(channelId) {
+      if (!OBJECT_ID_REGEX.test(String(channelId || ''))) {
+        return local.getChannelMessages(channelId);
+      }
+      try {
+        const api = await getHttpClient();
+        if (!api) return local.getChannelMessages(channelId);
+        const { data } = await api.get(`/api/guilds/channels/${channelId}/messages`);
+        return data?.messages || [];
+      } catch {
+        return local.getChannelMessages(channelId);
+      }
+    },
+
+    async sendChannelMessage({ channelId, senderName, senderHandle, content, clientMessageId }) {
+      if (!OBJECT_ID_REGEX.test(String(channelId || ''))) {
+        return local.sendChannelMessage({ channelId, senderName, senderHandle, content });
+      }
+      const api = await getHttpClient();
+      if (!api) {
+        return local.sendChannelMessage({ channelId, senderName, senderHandle, content });
+      }
+      const { data } = await api.post(`/api/guilds/channels/${channelId}/messages`, {
+        content,
+        clientMessageId:
+          clientMessageId || `ch-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+      });
+      return data.message;
+    },
+
+    async createChannel({ guildId, name, type, topic = '' }) {
+      if (!OBJECT_ID_REGEX.test(String(guildId || ''))) {
+        return local.createChannel({ guildId, name, type, topic });
+      }
+      const api = await getHttpClient();
+      if (!api) return local.createChannel({ guildId, name, type, topic });
+      const { data } = await api.post(`/api/guilds/${guildId}/channels`, {
+        name,
+        type,
+        topic,
+      });
+      return data.channel;
+    },
+
+    async createGuild({ name, description, accent }) {
+      try {
+        const api = await getHttpClient();
+        if (api) {
+          const { data } = await api.post('/api/guilds', {
+            name,
+            description,
+            accent,
+          });
+          return { guild: data.guild, channels: data.channels || [] };
+        }
+      } catch {
+        // Fall through cleanly if offline or demo session
+      }
+      return local.createGuild({ name, description, accent });
+    },
+
+    async joinGuildByInvite(inviteCode) {
+      try {
+        const api = await getHttpClient();
+        if (api) {
+          const { data } = await api.post('/api/guilds/join', { inviteCode });
+          return { guild: data.guild, channels: data.channels || [] };
+        }
+      } catch {
+        // Fall through to local seed matching (`PULSEMESH-ENG`, `CREATORS-LIVE`)
+      }
+      return local.joinGuildByInvite(inviteCode);
+    },
+  };
+}
+
+/** Default workspace adapter instance (hybrid Phase 3 REST + local sandbox fallback). */
+export const workspaceAdapter = createHybridWorkspaceAdapter();
