@@ -1,9 +1,19 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import api from '../api/axios';
+import * as authApi from '../services/api/authApi';
+import { AUDIT_CATEGORIES, logAudit } from '../core/audit/auditLogger';
+import { useChatStore } from '../stores/chatStore';
 
 const AuthContext = createContext();
 
+/**
+ * Extracts a clean user-facing validation or API message from Axios errors.
+ *
+ * @param {any} error - Thrown Axios or CircuitOpenError.
+ * @param {string} fallback - Fallback display message.
+ * @returns {string}
+ */
 function extractErrorMessage(error, fallback) {
+  if (error?.isCircuitOpen) return error.message;
   const data = error?.response?.data;
   if (Array.isArray(data?.errors) && data.errors.length > 0) {
     return data.errors[0].message || data.message || fallback;
@@ -11,15 +21,19 @@ function extractErrorMessage(error, fallback) {
   return data?.message || fallback;
 }
 
+/**
+ * Provides authenticated user state, token lifecycle, and auth repository actions.
+ * @param {{ children: import("react").ReactNode }} props
+ */
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  const verifyToken = useCallback(async () => {
+  const verifySession = useCallback(async () => {
     try {
-      const res = await api.get('/api/user/profile');
-      setUser(res.data.profile);
+      const data = await authApi.getProfile();
+      setUser(data.profile);
     } catch {
       localStorage.removeItem('token');
       setToken(null);
@@ -33,7 +47,7 @@ export const AuthProvider = ({ children }) => {
     const storedToken = localStorage.getItem('token');
     if (storedToken) {
       setToken(storedToken);
-      verifyToken();
+      verifySession();
     } else {
       setLoading(false);
     }
@@ -41,15 +55,23 @@ export const AuthProvider = ({ children }) => {
     const handleUnauthorized = () => {
       setToken(null);
       setUser(null);
+      useChatStore.getState().resetChatState();
     };
 
     window.addEventListener('auth:unauthorized', handleUnauthorized);
     return () => window.removeEventListener('auth:unauthorized', handleUnauthorized);
-  }, [verifyToken]);
+  }, [verifySession]);
 
-  const register = async (email, password, confirmPassword, firstName, lastName, username) => {
+  const register = async (
+    email,
+    password,
+    confirmPassword,
+    firstName,
+    lastName,
+    username
+  ) => {
     try {
-      const res = await api.post('/api/auth/register', {
+      const data = await authApi.register({
         email,
         password,
         confirmPassword,
@@ -57,7 +79,13 @@ export const AuthProvider = ({ children }) => {
         lastName,
         username,
       });
-      return { success: true, message: res.data.message };
+      logAudit({
+        category: AUDIT_CATEGORIES.AUTH,
+        action: 'USER_REGISTERED',
+        status: 'success',
+        meta: { email },
+      });
+      return { success: true, message: data.message };
     } catch (error) {
       return {
         success: false,
@@ -68,23 +96,32 @@ export const AuthProvider = ({ children }) => {
 
   const login = async (email, password) => {
     try {
-      const res = await api.post('/api/auth/login', {
-        email,
-        password,
-      });
-      const { token: newToken, user: userData } = res.data;
-      localStorage.setItem('token', newToken);
-      setToken(newToken);
+      const data = await authApi.login({ email, password });
+      localStorage.setItem('token', data.token);
+      setToken(data.token);
 
-      if (userData) {
-        setUser(userData);
+      if (data.user) {
+        setUser(data.user);
       } else {
-        const profileRes = await api.get('/api/user/profile');
-        setUser(profileRes.data.profile);
+        const profileData = await authApi.getProfile();
+        setUser(profileData.profile);
       }
 
+      logAudit({
+        category: AUDIT_CATEGORIES.AUTH,
+        action: 'USER_LOGGED_IN',
+        status: 'success',
+        actorId: data.user?._id,
+        meta: { email },
+      });
       return { success: true };
     } catch (error) {
+      logAudit({
+        category: AUDIT_CATEGORIES.AUTH,
+        action: 'LOGIN_FAILED',
+        status: 'warn',
+        meta: { email, reason: extractErrorMessage(error, 'Login failed') },
+      });
       return {
         success: false,
         message: extractErrorMessage(error, 'Login failed'),
@@ -95,16 +132,23 @@ export const AuthProvider = ({ children }) => {
   const logout = () => {
     const currentToken = localStorage.getItem('token');
     if (currentToken) {
-      api.post('/api/auth/logout').catch(() => {});
+      authApi.logout().catch(() => {});
     }
+    logAudit({
+      category: AUDIT_CATEGORIES.AUTH,
+      action: 'USER_LOGGED_OUT',
+      status: 'info',
+      actorId: user?._id,
+    });
     localStorage.removeItem('token');
     setToken(null);
     setUser(null);
+    useChatStore.getState().resetChatState();
   };
 
   const forgotPassword = async (email) => {
     try {
-      await api.post('/api/auth/forgot-password', { email });
+      await authApi.forgotPassword(email);
       return { success: true };
     } catch (error) {
       return {
@@ -116,7 +160,7 @@ export const AuthProvider = ({ children }) => {
 
   const resetPassword = async (resetToken, password, confirmPassword) => {
     try {
-      await api.post('/api/auth/reset-password', {
+      await authApi.resetPassword({
         token: resetToken,
         newPassword: password,
         confirmPassword,
@@ -132,8 +176,8 @@ export const AuthProvider = ({ children }) => {
 
   const verifyEmailToken = async (verificationToken) => {
     try {
-      const res = await api.get(`/api/auth/verify-email?token=${encodeURIComponent(verificationToken)}`);
-      return { success: true, message: res.data.message };
+      const data = await authApi.verifyEmail(verificationToken);
+      return { success: true, message: data.message };
     } catch (error) {
       return {
         success: false,
@@ -141,6 +185,10 @@ export const AuthProvider = ({ children }) => {
       };
     }
   };
+
+  const updateUserProfile = useCallback((updatedProfile) => {
+    setUser((prev) => ({ ...(prev || {}), ...updatedProfile }));
+  }, []);
 
   return (
     <AuthContext.Provider
@@ -154,6 +202,7 @@ export const AuthProvider = ({ children }) => {
         forgotPassword,
         resetPassword,
         verifyEmailToken,
+        updateUserProfile,
       }}
     >
       {children}
@@ -161,6 +210,9 @@ export const AuthProvider = ({ children }) => {
   );
 };
 
+/**
+ * Hook returning the authentication context.
+ */
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (!context) throw new Error('useAuth must be used inside AuthProvider');

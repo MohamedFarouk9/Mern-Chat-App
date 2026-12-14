@@ -1,11 +1,23 @@
 import { useEffect } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import toast from 'react-hot-toast';
 import { useSocket } from '../context/SocketContext';
+import { useAuth } from '../context/AuthContext';
 import { useChatStore } from '../stores/chatStore';
 import { useNotificationStore } from '../stores/notificationStore';
 
+/**
+ * Bridges Socket.IO server events into Zustand stores (`chatStore`, `notificationStore`)
+ * using `useShallow` selectors and joins/leaves active conversation rooms cleanly.
+ *
+ * @returns {void}
+ */
 export const useSocketEvents = () => {
   const { socket, isConnected } = useSocket();
+  const { user } = useAuth();
+
   const {
+    selectedConvId,
     addMessage,
     updateMessage,
     markMessageDeleted,
@@ -16,14 +28,39 @@ export const useSocketEvents = () => {
     updateUserStatus,
     addUserTyping,
     removeUserTyping,
-  } = useChatStore();
-  const { addNotification } = useNotificationStore();
+  } = useChatStore(
+    useShallow((state) => ({
+      selectedConvId: state.selectedConv?._id || null,
+      addMessage: state.addMessage,
+      updateMessage: state.updateMessage,
+      markMessageDeleted: state.markMessageDeleted,
+      updateMessageReactions: state.updateMessageReactions,
+      markMessageRead: state.markMessageRead,
+      markConversationRead: state.markConversationRead,
+      setOnlineUsers: state.setOnlineUsers,
+      updateUserStatus: state.updateUserStatus,
+      addUserTyping: state.addUserTyping,
+      removeUserTyping: state.removeUserTyping,
+    }))
+  );
+
+  const addNotification = useNotificationStore((s) => s.addNotification);
+
+  // Join/leave scoped conversation rooms on selection change
+  useEffect(() => {
+    if (!socket || !isConnected || !selectedConvId) return;
+
+    socket.emit('conversation:join', { conversationId: selectedConvId });
+    return () => {
+      socket.emit('conversation:leave', { conversationId: selectedConvId });
+    };
+  }, [socket, isConnected, selectedConvId]);
 
   useEffect(() => {
     if (!socket || !isConnected) return;
 
     const handleMessageReceive = (message) => {
-      addMessage(message);
+      addMessage(message, user?._id);
     };
 
     const handleMessageEdited = (message) => {
@@ -64,6 +101,9 @@ export const useSocketEvents = () => {
 
     const handleNewNotification = (notification) => {
       addNotification(notification);
+      if (notification?.type === 'friend_request') {
+        toast.success(notification.content || 'New friend request received');
+      }
     };
 
     socket.on('message:receive', handleMessageReceive);
@@ -94,6 +134,7 @@ export const useSocketEvents = () => {
   }, [
     socket,
     isConnected,
+    user?._id,
     addMessage,
     updateMessage,
     markMessageDeleted,
