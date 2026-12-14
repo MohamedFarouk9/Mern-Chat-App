@@ -24,6 +24,14 @@ import {
   registerMessageStrategy,
 } from '../src/core/patterns/messageRenderStrategy.js';
 import { createLocalWorkspaceAdapter } from '../src/services/api/workspaceAdapter.js';
+import { createLocalForumAdapter } from '../src/services/api/forumAdapter.js';
+import {
+  buildWidgetEmbedSnippet,
+  createWidgetEnvelope,
+  isValidOrigin,
+  parseWidgetEnvelope,
+  WIDGET_COMMANDS,
+} from '../src/core/widget/widgetBridge.js';
 
 let passed = 0;
 
@@ -183,6 +191,64 @@ await test('workspaceAdapter supports Guild creation, invite joining, members, a
   assert.equal(msg.content, 'Hello guild!');
 
   await assert.rejects(() => adapter.joinGuildByInvite('ab'), /at least 4/);
+});
+
+await test('forumAdapter ranks Hot (ZSET) vs Latest threads, tags, upvotes, and comments', async () => {
+  const forum = createLocalForumAdapter();
+  const initial = await forum.listPosts({ channelId: 'ch-eng-redis', sort: 'hot' });
+  assert.equal(initial.length >= 2, true);
+
+  const created = await forum.createPost({
+    channelId: 'ch-eng-redis',
+    title: 'Phase 6 Widget Benchmarks',
+    content: 'Measuring isolated /embed load speed.',
+    tags: ['widget', 'perf'],
+    authorName: 'Mohamed',
+    authorHandle: 'mohamed',
+  });
+  assert.equal(created.tags.includes('widget'), true);
+
+  const latestList = await forum.listPosts({ channelId: 'ch-eng-redis', sort: 'latest' });
+  // Pinned threads (`fp-1`) remain pinned on top; newly created unpinned post leads the rest
+  assert.equal(latestList[0].isPinned, true);
+  assert.equal(latestList[1]._id, created._id);
+
+  const byTag = await forum.listPosts({ channelId: 'ch-eng-redis', tag: 'widget' });
+  assert.equal(byTag.length, 1);
+  assert.equal(byTag[0]._id, created._id);
+
+  const toggled = await forum.toggleUpvote(created._id);
+  assert.equal(toggled.upvoteCount, 0);
+
+  const comment = await forum.addComment({
+    postId: created._id,
+    content: 'Great benchmark writeup!',
+    authorName: 'Sara',
+    authorHandle: 'sara_eng',
+  });
+  assert.equal(comment.content, 'Great benchmark writeup!');
+});
+
+await test('widgetBridge validates origins, wraps envelopes, and drops spoofed host origins', () => {
+  assert.equal(isValidOrigin('https://portfolio.dev'), true);
+  assert.equal(isValidOrigin('javascript:alert(1)'), false);
+  assert.equal(isValidOrigin('*'), false);
+
+  const env = createWidgetEnvelope(WIDGET_COMMANDS.OPEN, { key: 'demo' }, 'pulsemesh-host');
+  const accepted = parseWidgetEnvelope(
+    { origin: 'https://portfolio.dev', data: env },
+    'https://portfolio.dev'
+  );
+  assert.equal(accepted?.type, WIDGET_COMMANDS.OPEN);
+
+  const spoofed = parseWidgetEnvelope(
+    { origin: 'https://evil.attacker', data: env },
+    'https://portfolio.dev'
+  );
+  assert.equal(spoofed, null);
+
+  const snippet = buildWidgetEmbedSnippet({ widgetKey: 'room-1' });
+  assert.equal(snippet.includes('data-widget-key="room-1"'), true);
 });
 
 console.log(`PHASE5C_CORE_UNIT_TESTS_OK (${passed} suites passed)`);
