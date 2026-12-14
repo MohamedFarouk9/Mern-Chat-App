@@ -1,11 +1,19 @@
 // Authentication Middleware
-// Verifies JWT access token on protected routes
-// Attaches user info to request object for controllers to use
+// Verifies Bearer JWT access tokens on protected REST routes.
 
-import { ERROR_MESSAGES, HTTP_STATUS } from "../config/constants.js";
-import logger from "../utils/logger.js";
+import { ERROR_MESSAGES, HTTP_STATUS } from "../../config/constants.js";
+import logger from "../../infra/logger.js";
 import { extractTokenFromHeader, verifyToken } from "../utils/tokenUtil.js";
 
+/**
+ * Express middleware requiring a valid Bearer `access` JWT.
+ * Attaches `{ userId, email, type }` to `req.user` on success or responds 401.
+ *
+ * @param {import("express").Request & { user?: any }} req - Express request.
+ * @param {import("express").Response} res - Express response.
+ * @param {import("express").NextFunction} next - Express next callback.
+ * @returns {any}
+ */
 export const authMiddleware = (req, res, next) => {
   try {
     const authHeader = req.headers.authorization;
@@ -27,7 +35,6 @@ export const authMiddleware = (req, res, next) => {
       });
     }
 
-    // Strictly enforce access token type
     const decoded = verifyToken(token, "access");
 
     req.user = {
@@ -61,6 +68,15 @@ export const authMiddleware = (req, res, next) => {
   }
 };
 
+/**
+ * Optional authentication middleware: attaches `req.user` when a valid access token
+ * is present, otherwise allows unauthenticated access cleanly.
+ *
+ * @param {import("express").Request & { user?: any }} req - Express request.
+ * @param {import("express").Response} res - Express response.
+ * @param {import("express").NextFunction} next - Express next callback.
+ * @returns {void}
+ */
 export const optionalAuthMiddleware = (req, res, next) => {
   try {
     const authHeader = req.headers.authorization;

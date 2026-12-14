@@ -1,6 +1,6 @@
-// Request Validation Middleware
-// Validates request body, params, and query using Joi schemas
-// Express 5 safe: req.query is read-only, so validated query is placed on req.validatedQuery
+// Express 5 Request Validation Middleware
+// Express 5 exposes req.query as a read-only getter, so sanitized query params
+// are stored on req.validatedQuery while body payloads replace req.body.
 
 import {
   validate,
@@ -18,13 +18,15 @@ import {
   searchUsersSchema,
   updateProfileSchema,
 } from "../utils/validators.js";
-import { HTTP_STATUS } from "../config/constants.js";
-import logger from "../utils/logger.js";
+import { HTTP_STATUS } from "../../config/constants.js";
+import logger from "../../infra/logger.js";
 
 /**
- * Generic validation middleware factory
- * @param {object} schema - Joi validation schema
- * @param {string} source - 'body' (default), 'params', or 'query'
+ * Creates an Express middleware validating `req[source]` against a Joi schema.
+ *
+ * @param {import("joi").Schema} schema - Joi validation schema.
+ * @param {"body" | "params" | "query"} [source="body"] - Request segment to validate.
+ * @returns {import("express").RequestHandler}
  */
 export const validateRequest = (schema, source = "body") => {
   return (req, res, next) => {
@@ -43,9 +45,9 @@ export const validateRequest = (schema, source = "body") => {
       }
 
       if (source === "query") {
-        req.validatedQuery = value;
+        /** @type {any} */ (req).validatedQuery = value;
       } else if (source === "params") {
-        req.validatedParams = value;
+        /** @type {any} */ (req).validatedParams = value;
       } else {
         req[source] = value;
       }

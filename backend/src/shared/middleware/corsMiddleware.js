@@ -1,9 +1,15 @@
-// CORS Middleware Configuration
-// Controls which origins can access the API and Socket.IO
+// Unified CORS Policy Middleware
+// Shared between Express HTTP routes and Socket.IO WebSocket handshakes.
 
 import cors from "cors";
-import logger from "../utils/logger.js";
+import logger from "../../infra/logger.js";
 
+/**
+ * Builds the normalized list of allowed origins from FRONTEND_URL, CORS_ORIGINS,
+ * and standard local development ports in non-production environments.
+ *
+ * @returns {string[]} Normalized origin URLs without trailing slashes.
+ */
 function getAllowedOrigins() {
   const origins = new Set();
 
@@ -30,12 +36,16 @@ function getAllowedOrigins() {
   return Array.from(origins);
 }
 
+/**
+ * Generates CORS options consumed by both Express `cors()` and Socket.IO `Server`.
+ *
+ * @returns {import("cors").CorsOptions} Configured CORS options object.
+ */
 export const getCorsOptions = () => {
   return {
     origin(origin, callback) {
       const allowedOrigins = getAllowedOrigins();
 
-      // Allow requests with no origin (curl, mobile apps, server-to-server)
       if (!origin) {
         return callback(null, true);
       }
@@ -62,9 +72,15 @@ export const getCorsOptions = () => {
   };
 };
 
+/**
+ * Express middleware factory applying PulseMesh CORS policy.
+ *
+ * @returns {import("express").RequestHandler}
+ */
 export const corsMiddleware = () => {
   logger.info("CORS middleware initialized");
   return cors(getCorsOptions());
 };
 
+/** Alias preserved for backward compatibility. */
 export const getCorsConfig = getCorsOptions;

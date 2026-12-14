@@ -1,6 +1,5 @@
 // Joi Validation Schemas
-// Centralized request validation schemas
-// Prevents invalid data from entering the system
+// Centralized schema definitions enforcing payload integrity and type coercion.
 
 import Joi from "joi";
 
@@ -10,9 +9,7 @@ const patterns = {
   objectId: /^[0-9a-fA-F]{24}$/,
 };
 
-/**
- * Registration validation schema
- */
+/** Joi schema for local user registration. */
 export const registrationSchema = Joi.object({
   email: Joi.string().email().required().lowercase().trim().messages({
     "string.empty": "Email is required",
@@ -63,9 +60,7 @@ export const registrationSchema = Joi.object({
     }),
 });
 
-/**
- * Login validation schema
- */
+/** Joi schema for email/password login. */
 export const loginSchema = Joi.object({
   email: Joi.string().email().required().lowercase().trim().messages({
     "any.required": "Email is required",
@@ -77,27 +72,21 @@ export const loginSchema = Joi.object({
   }),
 });
 
-/**
- * Google OAuth validation schema
- */
+/** Joi schema for Google OAuth ID-token sign-in. */
 export const googleAuthSchema = Joi.object({
   googleToken: Joi.string().required().messages({
     "any.required": "Google token is required",
   }),
 });
 
-/**
- * Email verification schema
- */
+/** Joi schema for email verification token query param. */
 export const emailVerificationSchema = Joi.object({
   token: Joi.string().required().messages({
     "any.required": "Verification token is required",
   }),
 });
 
-/**
- * Mock email verification / resend verification schema
- */
+/** Joi schema for resending email verification. */
 export const emailVerificationMockSchema = Joi.object({
   email: Joi.string().email().required().lowercase().trim().messages({
     "any.required": "Email is required",
@@ -105,9 +94,7 @@ export const emailVerificationMockSchema = Joi.object({
   }),
 });
 
-/**
- * Send message validation schema
- */
+/** Joi schema for sending a direct/conversation message. */
 export const sendMessageSchema = Joi.object({
   receiverId: Joi.string().pattern(patterns.objectId).optional().messages({
     "string.pattern.base": "Invalid receiver ID format",
@@ -139,7 +126,8 @@ export const sendMessageSchema = Joi.object({
 })
   .or("receiverId", "conversationId")
   .custom((value, helpers) => {
-    const hasContent = typeof value.content === "string" && value.content.trim().length > 0;
+    const hasContent =
+      typeof value.content === "string" && value.content.trim().length > 0;
     const hasMedia = Boolean(value.imageUrl || value.fileUrl);
     if (!hasContent && !hasMedia) {
       return helpers.message("Message content or attachment is required");
@@ -147,9 +135,7 @@ export const sendMessageSchema = Joi.object({
     return value;
   });
 
-/**
- * Edit message validation schema
- */
+/** Joi schema for editing a message. */
 export const editMessageSchema = Joi.object({
   content: Joi.string().trim().min(1).max(5000).required().messages({
     "string.empty": "Message content is required",
@@ -158,9 +144,7 @@ export const editMessageSchema = Joi.object({
   }),
 });
 
-/**
- * Message reaction validation schema
- */
+/** Joi schema for adding/removing an emoji reaction. */
 export const reactionSchema = Joi.object({
   emoji: Joi.string().trim().min(1).max(16).required().messages({
     "any.required": "Emoji is required",
@@ -168,9 +152,7 @@ export const reactionSchema = Joi.object({
   }),
 });
 
-/**
- * Respond to friend request validation schema
- */
+/** Joi schema for responding to a friend request. */
 export const respondFriendRequestSchema = Joi.object({
   action: Joi.string().valid("accept", "decline").required().messages({
     "any.only": "Action must be either 'accept' or 'decline'",
@@ -178,9 +160,7 @@ export const respondFriendRequestSchema = Joi.object({
   }),
 });
 
-/**
- * Update user profile validation
- */
+/** Joi schema for updating user profile fields. */
 export const updateProfileSchema = Joi.object({
   firstName: Joi.string().trim().min(1).max(50).optional(),
   lastName: Joi.string().trim().min(1).max(50).optional(),
@@ -188,9 +168,7 @@ export const updateProfileSchema = Joi.object({
   profileImage: Joi.string().uri().optional().allow(null, ""),
 });
 
-/**
- * Search users validation
- */
+/** Joi schema for user search pagination & query filtering. */
 export const searchUsersSchema = Joi.object({
   query: Joi.string().trim().min(1).max(100).required().messages({
     "any.required": "Search query is required",
@@ -201,10 +179,7 @@ export const searchUsersSchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
 });
 
-/**
- * Reset password validation schema
- * Supports both newPassword and password for backward compatibility
- */
+/** Joi schema for password reset (accepts newPassword or password). */
 export const resetPasswordSchema = Joi.object({
   token: Joi.string().required().messages({
     "any.required": "Token is required",
@@ -243,9 +218,7 @@ export const resetPasswordSchema = Joi.object({
     return value;
   });
 
-/**
- * Forgot password validation schema
- */
+/** Joi schema for password reset request. */
 export const forgotPasswordSchema = Joi.object({
   email: Joi.string().email().required().lowercase().trim().messages({
     "any.required": "Email is required",
@@ -254,19 +227,11 @@ export const forgotPasswordSchema = Joi.object({
 });
 
 /**
- * Upload profile image validation
- */
-export const uploadProfileImageSchema = Joi.object({
-  firstName: Joi.string().max(50).optional(),
-  lastName: Joi.string().max(50).optional(),
-  bio: Joi.string().max(500).optional(),
-});
-
-/**
- * Generic validation function
- * @param {object} data - Data to validate
- * @param {object} schema - Joi schema to validate against
- * @returns {object} { error: details[] | null, value: object }
+ * Validates and sanitizes an arbitrary object against a Joi schema.
+ *
+ * @param {object} data - Input payload (`req.body`, `req.query`, or `req.params`).
+ * @param {import("joi").Schema} schema - Joi schema to validate against.
+ * @returns {{ error: Array<{ field: string, message: string }> | null, value: any }}
  */
 export const validate = (data, schema) => {
   const { error, value } = schema.validate(data, {

@@ -1,14 +1,19 @@
 // JWT Token Utility - Factory Pattern
-// Creates and verifies JWT tokens for authentication
-// Handles access tokens, verification tokens, and reset tokens
+// Lazily reads JWT_SECRET and enforces explicit token type separation (access | verification | reset).
 
 import jwt from "jsonwebtoken";
-import logger from "./logger.js";
+import logger from "../../infra/logger.js";
 
-const ACCESS_TOKEN_EXPIRY = "7d"; // Access tokens expire in 7 days
-const VERIFICATION_TOKEN_EXPIRY = "1d"; // Verification tokens expire in 1 day
-const RESET_TOKEN_EXPIRY = "1h"; // Reset tokens expire in 1 hour
+const ACCESS_TOKEN_EXPIRY = "7d";
+const VERIFICATION_TOKEN_EXPIRY = "1d";
+const RESET_TOKEN_EXPIRY = "1h";
 
+/**
+ * Reads JWT_SECRET lazily from process.env to avoid ESM static-import ordering bugs.
+ *
+ * @throws {Error} If JWT_SECRET is missing.
+ * @returns {string}
+ */
 function getJwtSecret() {
   const secret = process.env.JWT_SECRET;
   if (!secret) {
@@ -18,10 +23,11 @@ function getJwtSecret() {
 }
 
 /**
- * Generate JWT Access Token
- * @param {string} userId - MongoDB user _id
- * @param {string} email - User email
- * @returns {string} JWT token
+ * Generates a signed JWT access token scoped to PulseMesh API & WebSocket sessions.
+ *
+ * @param {string | import("mongoose").Types.ObjectId} userId - MongoDB user ID.
+ * @param {string} email - Authenticated user email.
+ * @returns {string} Signed JWT access token.
  */
 export const generateAccessToken = (userId, email) => {
   try {
@@ -34,7 +40,7 @@ export const generateAccessToken = (userId, email) => {
       getJwtSecret(),
       {
         expiresIn: ACCESS_TOKEN_EXPIRY,
-        issuer: "my-chat-app",
+        issuer: "pulsemesh",
         audience: "web",
       }
     );
@@ -48,9 +54,10 @@ export const generateAccessToken = (userId, email) => {
 };
 
 /**
- * Generate Email Verification Token
- * @param {string} userId - MongoDB user _id
- * @returns {string} Verification token
+ * Generates a 24-hour email verification JWT.
+ *
+ * @param {string | import("mongoose").Types.ObjectId} userId - MongoDB user ID.
+ * @returns {string} Signed verification JWT.
  */
 export const generateVerificationToken = (userId) => {
   try {
@@ -73,9 +80,10 @@ export const generateVerificationToken = (userId) => {
 };
 
 /**
- * Generate Password Reset Token
- * @param {string} userId - MongoDB user _id
- * @returns {string} Reset token
+ * Generates a 1-hour password reset JWT.
+ *
+ * @param {string | import("mongoose").Types.ObjectId} userId - MongoDB user ID.
+ * @returns {string} Signed password reset JWT.
  */
 export const generateResetToken = (userId) => {
   try {
@@ -99,14 +107,19 @@ export const generateResetToken = (userId) => {
 };
 
 /**
- * Verify JWT Token and optionally enforce token type
- * @param {string} token - Token to verify
- * @param {string|null} expectedType - Expected 'access' | 'verification' | 'reset'
- * @returns {object} Decoded token payload { userId, email, type, iat, exp }
+ * Verifies a JWT signature/expiration and optionally enforces its `type` claim
+ * to prevent token-confusion attacks (e.g. using an access token for password resets).
+ *
+ * @param {string} token - Raw JWT string.
+ * @param {"access" | "verification" | "reset" | null} [expectedType=null] - Required token type.
+ * @returns {import("jsonwebtoken").JwtPayload} Verified decoded payload.
+ * @throws {Error} On expiration, invalid signature, or mismatched token type.
  */
 export const verifyToken = (token, expectedType = null) => {
   try {
-    const decoded = jwt.verify(token, getJwtSecret());
+    const decoded = /** @type {import("jsonwebtoken").JwtPayload} */ (
+      jwt.verify(token, getJwtSecret())
+    );
 
     if (expectedType && decoded.type !== expectedType) {
       logger.warn("Token type mismatch", {
@@ -132,9 +145,10 @@ export const verifyToken = (token, expectedType = null) => {
 };
 
 /**
- * Extract token from Authorization header ("Bearer <token>")
- * @param {string} authHeader - Authorization header value
- * @returns {string|null} Token or null if invalid format
+ * Extracts a Bearer token from an HTTP Authorization header.
+ *
+ * @param {string | undefined} authHeader - Raw Authorization header value.
+ * @returns {string | null} Extracted JWT string or null if malformed.
  */
 export const extractTokenFromHeader = (authHeader) => {
   if (!authHeader || typeof authHeader !== "string") {
@@ -150,7 +164,10 @@ export const extractTokenFromHeader = (authHeader) => {
 };
 
 /**
- * Decode token without verification (debugging/logging only)
+ * Decodes a JWT payload WITHOUT verifying signature (for non-security diagnostics only).
+ *
+ * @param {string} token - JWT string.
+ * @returns {import("jsonwebtoken").JwtPayload | string | null}
  */
 export const decodeToken = (token) => {
   try {
@@ -162,16 +179,20 @@ export const decodeToken = (token) => {
 };
 
 /**
- * Get token expiry time in seconds
+ * Computes remaining seconds until a JWT expires.
+ *
+ * @param {string} token - JWT string.
+ * @returns {number | null} Remaining seconds or null if unavailable.
  */
 export const getTokenExpiry = (token) => {
   try {
-    const decoded = jwt.decode(token);
+    const decoded = /** @type {import("jsonwebtoken").JwtPayload | null} */ (
+      jwt.decode(token)
+    );
     if (!decoded || !decoded.exp) return null;
 
     const expiryTime = decoded.exp * 1000;
-    const now = Date.now();
-    return Math.round((expiryTime - now) / 1000);
+    return Math.round((expiryTime - Date.now()) / 1000);
   } catch {
     return null;
   }
