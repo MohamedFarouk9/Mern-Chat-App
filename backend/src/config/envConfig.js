@@ -34,6 +34,13 @@ const validateEnv = () => {
     throw new Error('REDIS_URL must start with "redis://" or "rediss://"');
   }
 
+  if (
+    process.env.LIVEKIT_API_SECRET &&
+    process.env.LIVEKIT_API_SECRET.length < 32
+  ) {
+    throw new Error("LIVEKIT_API_SECRET must be at least 32 characters long");
+  }
+
   if (missingVars.length > 0) {
     throw new Error(
       `Missing required environment variables:\n${missingVars.join("\n")}\n\nPlease check your .env file.`

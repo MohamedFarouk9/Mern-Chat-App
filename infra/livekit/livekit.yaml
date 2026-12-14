@@ -1,0 +1,30 @@
+# PulseMesh Self-Hosted LiveKit WebRTC SFU Configuration
+# Uses the shared Redis cluster for distributed room state & horizontal SFU scaling,
+# bounds ICE UDP ports for local Docker Desktop compatibility, and dispatches webhooks
+# back to PulseMesh's Express gateway (/api/media/webhook).
+
+port: 7880
+
+redis:
+  address: redis:6379
+
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 50060
+  use_external_ip: false
+
+turn:
+  enabled: true
+  udp_port: 3478
+
+keys:
+  devkey: pulsemesh_livekit_dev_secret_key_32chars
+
+webhook:
+  api_key: devkey
+  urls:
+    - http://host.docker.internal:5000/api/media/webhook
+
+logging:
+  level: info
