@@ -15,7 +15,7 @@ import {
   verifyToken,
 } from "../../shared/utils/tokenUtil.js";
 import { comparePasswords } from "../../shared/utils/hashUtil.js";
-import { sendVerificationEmail, sendResetEmail } from "../../infra/email.js";
+import { enqueueJob, QUEUE_JOBS } from "../../infra/queue.js";
 import logger from "../../infra/logger.js";
 
 /**
@@ -114,7 +114,7 @@ export const registerUser = async ({
   });
 
   const token = generateVerificationToken(user._id);
-  await sendVerificationEmail(user.email, token);
+  await enqueueJob(QUEUE_JOBS.EMAIL_VERIFICATION, { email: user.email, token });
 
   return { message: SUCCESS_MESSAGES.REGISTRATION_SUCCESS };
 };
@@ -199,7 +199,7 @@ export const resendVerificationEmail = async (email) => {
   }
 
   const token = generateVerificationToken(user._id);
-  await sendVerificationEmail(user.email, token);
+  await enqueueJob(QUEUE_JOBS.EMAIL_VERIFICATION, { email: user.email, token });
 
   return { message: SUCCESS_MESSAGES.RESEND_VERIFICATION_SUCCESS };
 };
@@ -217,7 +217,7 @@ export const requestPasswordReset = async (email) => {
   }
 
   const token = generateResetToken(user._id);
-  await sendResetEmail(user.email, token);
+  await enqueueJob(QUEUE_JOBS.EMAIL_PASSWORD_RESET, { email: user.email, token });
 
   return { message: SUCCESS_MESSAGES.PASSWORD_RESET_EMAIL_SENT };
 };
