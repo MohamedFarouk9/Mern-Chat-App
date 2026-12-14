@@ -32,6 +32,11 @@ const GuildChannelView = lazy(() =>
     default: m.GuildChannelView,
   }))
 );
+const ForumChannelView = lazy(() =>
+  import('../components/guilds/ForumChannelView').then((m) => ({
+    default: m.ForumChannelView,
+  }))
+);
 const LiveMediaStage = lazy(() =>
   import('../components/live/LiveMediaStage').then((m) => ({
     default: m.LiveMediaStage,
@@ -191,6 +196,7 @@ export const Chat = () => {
   const isMediaChannel =
     activeGuildChannel &&
     (activeGuildChannel.type === 'voice' || activeGuildChannel.type === 'stage');
+  const isForumChannel = activeGuildChannel?.type === 'forum';
   const hasActiveChat = Boolean(selectedConv || draftRecipient);
 
   return (
@@ -208,7 +214,13 @@ export const Chat = () => {
         ) : activeNav === 'guild' ? (
           <Suspense fallback={<div className="flex-1 bg-[var(--bg-deep)]" />}>
             <GuildChannelSidebar />
-            {isMediaChannel ? <LiveMediaStage /> : <GuildChannelView />}
+            {isMediaChannel ? (
+              <LiveMediaStage />
+            ) : isForumChannel ? (
+              <ForumChannelView />
+            ) : (
+              <GuildChannelView />
+            )}
           </Suspense>
         ) : (
           <>
