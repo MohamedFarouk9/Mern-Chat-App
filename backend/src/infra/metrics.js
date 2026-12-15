@@ -160,6 +160,7 @@ export const getHttpMetrics = () => {
  * @param {Record<string, any>} [context.mediaMetrics] - LiveKit SFU room/participant counters.
  * @param {Record<string, any>} [context.forumMetrics] - Forum ZSET feed counters.
  * @param {Record<string, any>} [context.widgetMetrics] - Embeddable widget counters.
+ * @param {boolean} [context.nodeDraining=false] - Whether this node is gracefully draining before shutdown.
  * @returns {string} Prometheus plain-text metrics payload.
  */
 export const renderPrometheusMetrics = ({
@@ -172,6 +173,7 @@ export const renderPrometheusMetrics = ({
   mediaMetrics,
   forumMetrics,
   widgetMetrics,
+  nodeDraining = false,
 }) => {
   const snapshot = getHttpMetrics();
   const tierCode =
@@ -265,6 +267,9 @@ export const renderPrometheusMetrics = ({
     "# HELP pulsemesh_widget_messages_total Total messages posted via embeddable widget",
     "# TYPE pulsemesh_widget_messages_total counter",
     `pulsemesh_widget_messages_total ${widgetMetrics?.widgetMessagesSent || 0}`,
+    "# HELP pulsemesh_node_draining Whether this node is gracefully draining before shutdown (1=draining, 0=active)",
+    "# TYPE pulsemesh_node_draining gauge",
+    `pulsemesh_node_draining ${nodeDraining ? 1 : 0}`,
   ];
 
   return lines.join("\n") + "\n";

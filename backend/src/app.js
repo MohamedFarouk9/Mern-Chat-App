@@ -2,6 +2,7 @@
 // Builds and configures middleware, domain module routers, readiness probes,
 // and Prometheus/JSON observability endpoints without binding network ports directly.
 
+import os from "os";
 import express from "express";
 import helmet from "helmet";
 import compression from "compression";
@@ -59,12 +60,53 @@ function metricsAccessGuard(req, res, next) {
   });
 }
 
+let serverDraining = false;
+
+/**
+ * Returns the logical cluster node identifier for HTTP response headers,
+ * readiness probes, and multi-node failover verification.
+ *
+ * @returns {string} Explicit `INSTANCE_ID` env var or OS hostname.
+ */
+export const getInstanceId = () => (process.env.INSTANCE_ID || os.hostname()).trim();
+
+/**
+ * Marks the current node as gracefully draining so `/api/ready` fails health
+ * checks (`503`) and Nginx / load balancers immediately shift traffic to peers.
+ *
+ * @param {boolean} draining - Whether this node is shutting down.
+ * @returns {void}
+ */
+export const setServerDraining = (draining) => {
+  serverDraining = Boolean(draining);
+};
+
+/**
+ * Returns whether the global server instance is currently draining.
+ *
+ * @returns {boolean} True when graceful shutdown is in progress.
+ */
+export const isServerDraining = () => serverDraining;
+
 /**
  * Constructs and configures the PulseMesh Express 5 application.
  *
+ * @param {object} [options] - Optional runtime overrides (used by multi-node tests).
+ * @param {string | (() => string)} [options.instanceId] - Per-app instance identifier override.
+ * @param {() => boolean} [options.isDraining] - Per-app draining predicate override.
  * @returns {import("express").Express} Configured Express application instance.
  */
-export const createApp = () => {
+export const createApp = (options = {}) => {
+  const resolveInstanceId = () => {
+    if (typeof options.instanceId === "function") return options.instanceId();
+    if (typeof options.instanceId === "string" && options.instanceId.trim()) {
+      return options.instanceId.trim();
+    }
+    return getInstanceId();
+  };
+  const resolveDraining = () =>
+    typeof options.isDraining === "function" ? Boolean(options.isDraining()) : isServerDraining();
+
   const app = express();
 
   // Trust proxy headers when behind Nginx/cloud load balancers
@@ -72,6 +114,11 @@ export const createApp = () => {
 
   // Observability & Security Middleware
   app.use(metricsMiddleware);
+  // Stamp every HTTP response with the serving node ID for sticky routing & chaos verification
+  app.use((_req, res, next) => {
+    res.setHeader("X-PulseMesh-Instance", resolveInstanceId());
+    next();
+  });
   app.use(helmet());
   app.use(corsMiddleware());
   app.use(compression({ threshold: 1024 }));
@@ -113,26 +160,31 @@ export const createApp = () => {
   app.get("/api/health", (_req, res) => {
     res.json({
       app: APP_NAME,
+      instanceId: resolveInstanceId(),
+      draining: resolveDraining(),
       status: "OK",
       uptime: process.uptime(),
       timestamp: new Date().toISOString(),
     });
   });
 
-  // Dependency Readiness Probe (200 when MongoDB is up, 503 otherwise; reports Redis mode)
+  // Dependency Readiness Probe (200 when MongoDB is up and not draining, 503 otherwise)
   app.get("/api/ready", async (_req, res) => {
     const mongo = getMongoStatus();
     const redisReady = isRedisReady();
     const socket = getSocketMetrics();
     const queues = getQueueMetrics();
     const media = await getMediaMetrics();
-    const ready = mongo.connected;
+    const draining = resolveDraining();
+    const ready = mongo.connected && !draining;
 
     res
       .status(ready ? HTTP_STATUS.OK : HTTP_STATUS.SERVICE_UNAVAILABLE)
       .json({
         app: APP_NAME,
-        status: ready ? "READY" : "NOT_READY",
+        instanceId: resolveInstanceId(),
+        draining,
+        status: draining ? "DRAINING" : ready ? "READY" : "NOT_READY",
         dependencies: {
           mongodb: mongo,
           redis: {
@@ -171,6 +223,8 @@ export const createApp = () => {
 
     res.json({
       app: APP_NAME,
+      instanceId: resolveInstanceId(),
+      draining: resolveDraining(),
       ...httpMetrics,
       socket: socketMetrics,
       backpressure,
@@ -211,6 +265,7 @@ export const createApp = () => {
       mediaMetrics,
       forumMetrics,
       widgetMetrics,
+      nodeDraining: resolveDraining(),
     });
 
     res.setHeader("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
