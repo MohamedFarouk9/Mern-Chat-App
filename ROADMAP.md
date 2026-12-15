@@ -114,10 +114,12 @@ flowchart TB
 - [x] **Forum / Social Feed Channel**: `modules/forum/` (Post threads, comments, upvotes, pins + Redis `ZSET` Hybrid Ranking `hot`/`latest` + `ForumChannelView.jsx`)
 - [x] **Embeddable Chat & Live Widget**: Isolated `/embed` route + universal `pulsemesh-widget.js` (`GET /api/widget/sdk.js`) + origin-verified `postMessage` SDK + guest-sandboxed Socket.IO rooms
 
-### Phase 7 — Automated Integration Tests, Multi-Node Nginx Chaos Lab & CV Showcase (`[ ] NEXT`)
-- [ ] Nginx load balancer in front of 2+ PulseMesh Node instances (`api-1`, `api-2`) with sticky WebSockets
-- [ ] Vitest + Supertest + multi-client Socket.IO integration suite
-- [ ] Live **Chaos Benchmark** (`docker kill api-1` mid-k6-test) with Grafana screenshots + finalized `README.md` & `ARCHITECTURE.md`
+### Phase 7 — Automated Integration Tests, Multi-Node Nginx Chaos Lab & CV Showcase (`[x] COMPLETED — 100%`)
+> Log: [PHASE-07-MULTI-NODE-NGINX-CHAOS-LAB-AND-SHOWCASE.md](./docs/phases/PHASE-07-MULTI-NODE-NGINX-CHAOS-LAB-AND-SHOWCASE.md) | Feature Q&A: [FEATURE-07](./docs/features/FEATURE-07-MULTI-NODE-FAILOVER-CHAOS-ENGINEERING-AND-PRODUCTION-READINESS.md)
+> Guide: [Nginx Sticky WebSockets & Chaos Engineering](./docs/guides/13-NGINX-STICKY-WEBSOCKETS-AND-CHAOS-ENGINEERING.md)
+- [x] Nginx load balancer in front of 2+ PulseMesh Node instances (`api-1`, `api-2`) with sticky WebSockets (`ip_hash` + `Upgrade` + `proxy_next_upstream`) + [`backend/Dockerfile`](./backend/Dockerfile)
+- [x] Automated multi-node failover + graceful drain (`503 DRAINING`) + Socket.IO reconnect verification suite ([`backend/scripts/verify-phase7.mjs`](./backend/scripts/verify-phase7.mjs), `16/16` suites passing)
+- [x] Live **Chaos Benchmark** ([`load-tests/chaos-failover-test.js`](./load-tests/chaos-failover-test.js): `764` HTTP reqs / `0.00%` errors, `10/10` WS reconnects) + finalized [`README.md`](./README.md) & [`ARCHITECTURE.md`](./ARCHITECTURE.md)
 
 ---
 

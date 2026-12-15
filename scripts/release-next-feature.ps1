@@ -3,7 +3,7 @@
     Releases one stacked PulseMesh feature branch per day to GitHub (PR workflow or direct master push).
 
 .DESCRIPTION
-    Manages the ordered 7-branch stacked release queue above origin/master:
+    Manages the ordered 8-branch stacked release queue above origin/master:
       1. feat/01-frontend-core-resilience
       2. refactor/02-frontend-srp-and-dry
       3. feat/03-discord-guilds-and-live-stage
@@ -11,6 +11,7 @@
       5. docs/05-architecture-guides-and-qa
       6. feat/06-phase3-phase4-realtime-and-livekit
       7. feat/07-phase6-forum-zset-and-widget-sdk
+      8. feat/08-phase7-multi-node-nginx-chaos-and-showcase
 
 .PARAMETER Status
     Prints the live queue status of every stacked branch relative to origin/master and origin/<branch>.
@@ -62,7 +63,8 @@ try {
         'feat/04-frontend-polish-and-tests',
         'docs/05-architecture-guides-and-qa',
         'feat/06-phase3-phase4-realtime-and-livekit',
-        'feat/07-phase6-forum-zset-and-widget-sdk'
+        'feat/07-phase6-forum-zset-and-widget-sdk',
+        'feat/08-phase7-multi-node-nginx-chaos-and-showcase'
     )
 
     $GitHubCompareBase = 'https://github.com/MohamedFarouk9/Mern-Chat-App/compare/master...'
