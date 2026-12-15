@@ -8,6 +8,7 @@
     "start": "node src/server.js",
     "loadtest:http": "node ../load-tests/http-load-test.js",
     "loadtest:socket": "node ../load-tests/socket-load-test.js",
+    "loadtest:chaos": "node ../load-tests/chaos-failover-test.js",
     "test": "node scripts/run-tests.mjs"
   },
   "keywords": [
