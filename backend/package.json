@@ -8,7 +8,7 @@
     "start": "node src/server.js",
     "loadtest:http": "node ../load-tests/http-load-test.js",
     "loadtest:socket": "node ../load-tests/socket-load-test.js",
-    "test": "echo \"Run integration tests in Phase 7\" && exit 0"
+    "test": "node scripts/run-tests.mjs"
   },
   "keywords": [
     "pulsemesh",
@@ -24,6 +24,7 @@
   "dependencies": {
     "@socket.io/redis-adapter": "^8.3.0",
     "bcryptjs": "^3.0.3",
+    "bullmq": "^6.7.14",
     "cloudinary": "^2.9.0",
     "compression": "^1.8.2",
     "cors": "^2.8.6",

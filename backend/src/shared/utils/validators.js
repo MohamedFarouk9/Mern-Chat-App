@@ -123,6 +123,8 @@ export const sendMessageSchema = Joi.object({
   }).optional(),
 
   replyTo: Joi.string().pattern(patterns.objectId).optional().allow(null, ""),
+
+  clientMessageId: Joi.string().trim().min(1).max(128).optional(),
 })
   .or("receiverId", "conversationId")
   .custom((value, helpers) => {
@@ -224,6 +226,90 @@ export const forgotPasswordSchema = Joi.object({
     "any.required": "Email is required",
     "string.email": "Please provide a valid email",
   }),
+});
+
+/** Joi schema for Zero-Drop Delta Sync query parameters (`afterSeq`, `limit`). */
+export const syncMessagesQuerySchema = Joi.object({
+  afterSeq: Joi.number().integer().min(0).default(0),
+  limit: Joi.number().integer().min(1).max(200).default(100),
+});
+
+/** Joi schema for creating a Discord Guild server. */
+export const createGuildSchema = Joi.object({
+  name: Joi.string().trim().min(2).max(60).required().messages({
+    "any.required": "Guild server name is required",
+    "string.min": "Server name must be at least 2 characters",
+  }),
+  description: Joi.string().trim().max(300).allow("").optional(),
+  accent: Joi.string().trim().max(80).optional(),
+});
+
+/** Joi schema for joining a Guild via invite code. */
+export const joinGuildSchema = Joi.object({
+  inviteCode: Joi.string().trim().min(4).max(32).required().messages({
+    "any.required": "Invite code is required",
+    "string.min": "Invite code must be at least 4 characters",
+  }),
+});
+
+/** Joi schema for creating a channel inside a Guild. */
+export const createChannelSchema = Joi.object({
+  name: Joi.string().trim().min(1).max(60).required().messages({
+    "any.required": "Channel name is required",
+  }),
+  type: Joi.string().valid("text", "forum", "voice", "stage").default("text"),
+  topic: Joi.string().trim().max(240).allow("").optional(),
+  permissionOverwrites: Joi.array()
+    .items(
+      Joi.object({
+        roleKey: Joi.string().trim().required(),
+        allow: Joi.alternatives().try(Joi.string(), Joi.number()).optional(),
+        deny: Joi.alternatives().try(Joi.string(), Joi.number()).optional(),
+      })
+    )
+    .optional(),
+});
+
+/** Joi schema for sending a message inside a Guild channel with idempotency key. */
+export const sendChannelMessageSchema = Joi.object({
+  content: Joi.string().trim().min(1).max(5000).required().messages({
+    "any.required": "Message content is required",
+    "string.empty": "Message content is required",
+  }),
+  clientMessageId: Joi.string().trim().min(1).max(128).optional(),
+  replyTo: Joi.string().pattern(patterns.objectId).optional().allow(null, ""),
+});
+
+/** Joi schema for minting an RBAC-scoped LiveKit SFU token (Guild Voice/Stage or DM Call). */
+export const issueMediaTokenSchema = Joi.object({
+  scope: Joi.string().valid("channel", "dm").default("channel"),
+  channelId: Joi.string().pattern(patterns.objectId).optional(),
+  conversationId: Joi.string().pattern(patterns.objectId).optional(),
+  mode: Joi.string().valid("voice", "video", "stage").default("voice"),
+}).custom((value, helpers) => {
+  if (value.scope === "channel" && !value.channelId) {
+    return helpers.message("channelId is required when scope is 'channel'");
+  }
+  if (value.scope === "dm" && !value.conversationId) {
+    return helpers.message("conversationId is required when scope is 'dm'");
+  }
+  return value;
+});
+
+/** Joi schema for toggling a viewer's raised hand on a Live Stage. */
+export const stageHandSchema = Joi.object({
+  raised: Joi.boolean().required(),
+});
+
+/** Joi schema for promoting/demoting a Live Stage speaker. */
+export const promoteSpeakerSchema = Joi.object({
+  targetUserId: Joi.string().pattern(patterns.objectId).required(),
+  promoted: Joi.boolean().default(true),
+});
+
+/** Joi schema for cleanly leaving a LiveKit room roster. */
+export const leaveMediaRoomSchema = Joi.object({
+  roomName: Joi.string().trim().min(3).max(160).required(),
 });
 
 /**

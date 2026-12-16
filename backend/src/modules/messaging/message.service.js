@@ -15,6 +15,10 @@ import { AppError } from "../../shared/middleware/errorHandler.js";
 import { createMessageNotification } from "../notifications/notification.helper.js";
 import { emitToUser } from "../../gateway/socketGateway.js";
 import { CACHE_KEYS, del as cacheDel, getOrSet } from "../../infra/cache.js";
+import {
+  getIdempotentRecord,
+  saveIdempotentRecord,
+} from "../../infra/idempotency.js";
 
 /**
  * Strips content and media URLs from soft-deleted messages before sending to clients.
@@ -104,8 +108,61 @@ export const getConversationMessages = async ({
 };
 
 /**
- * Persists a message, updates conversation metadata atomically, invalidates Redis caches,
- * and broadcasts `message:receive` + `notification:new` across user device rooms.
+ * Retrieves missed messages strictly greater than `afterSeq` for Zero-Drop Delta Sync
+ * after WebSocket reconnects or app reloads.
+ *
+ * @param {{ conversationId: string, userId: string, afterSeq?: number | string, limit?: number | string }} params
+ * @returns {Promise<{ conversationId: string, afterSeq: number, latestSeq: number, hasMore: boolean, messages: Array<Record<string, any>> }>}
+ */
+export const syncConversationMessages = async ({
+  conversationId,
+  userId,
+  afterSeq = 0,
+  limit = 100,
+}) => {
+  const safeAfterSeq = Math.max(0, parseInt(String(afterSeq), 10) || 0);
+  const safeLimit = Math.min(Math.max(parseInt(String(limit), 10) || 100, 1), 200);
+
+  const conversation = await Conversation.findById(conversationId)
+    .select("participants metadata.lastSeq")
+    .lean();
+
+  if (
+    !conversation ||
+    !conversation.participants.some((p) => p.toString() === userId.toString())
+  ) {
+    throw new AppError(ERROR_MESSAGES.CONVERSATION_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
+  }
+
+  const docs = await Message.find({
+    conversationId,
+    seq: { $gt: safeAfterSeq },
+  })
+    .populate("senderId", "username firstName lastName profileImage")
+    .populate("replyTo", "content senderId messageType isDeleted")
+    .sort({ seq: 1 })
+    .limit(safeLimit + 1);
+
+  const hasMore = docs.length > safeLimit;
+  const pageDocs = hasMore ? docs.slice(0, safeLimit) : docs;
+  const messages = pageDocs.map(sanitizeMessage);
+  const latestSeq =
+    messages.length > 0
+      ? messages[messages.length - 1].seq
+      : conversation.metadata?.lastSeq || safeAfterSeq;
+
+  return {
+    conversationId,
+    afterSeq: safeAfterSeq,
+    latestSeq,
+    hasMore,
+    messages,
+  };
+};
+
+/**
+ * Persists a message with `clientMessageId` idempotency protection and monotonic per-conversation `seq`,
+ * updates conversation metadata atomically, invalidates Redis caches, and broadcasts real-time events.
  *
  * @param {object} params
  * @param {string} params.senderId
@@ -117,6 +174,7 @@ export const getConversationMessages = async ({
  * @param {string | null} [params.fileUrl=null]
  * @param {object} [params.fileMetadata]
  * @param {string | null} [params.replyTo=null]
+ * @param {string | null} [params.clientMessageId=null]
  * @param {import("socket.io").Server | null} [params.io=null]
  * @returns {Promise<Record<string, any>>}
  */
@@ -130,8 +188,27 @@ export const createAndSendMessage = async ({
   fileUrl = null,
   fileMetadata = undefined,
   replyTo = null,
+  clientMessageId = null,
   io = null,
 }) => {
+  // Fast Idempotency Check #1: Redis / memory look-aside cache
+  if (clientMessageId) {
+    const cachedDuplicate = await getIdempotentRecord("dm", senderId, clientMessageId);
+    if (cachedDuplicate) {
+      return { ...cachedDuplicate, deduplicated: true };
+    }
+
+    // Check #2: MongoDB partial unique fallback in case Redis restarted mid-retry
+    const existingMsg = await Message.findOne({ senderId, clientMessageId })
+      .populate("senderId", "username firstName lastName profileImage")
+      .populate("replyTo", "content senderId messageType isDeleted");
+    if (existingMsg) {
+      const dto = sanitizeMessage(existingMsg);
+      await saveIdempotentRecord("dm", senderId, clientMessageId, dto);
+      return { ...dto, deduplicated: true };
+    }
+  }
+
   let conversation = null;
   let targetReceiverId = receiverId;
   let isNewConversation = false;
@@ -190,22 +267,48 @@ export const createAndSendMessage = async ({
     isNewConversation = true;
   }
 
-  const message = await Message.create({
-    senderId,
-    receiverId: targetReceiverId,
-    conversationId: conversation._id,
-    content,
-    messageType,
-    imageUrl: imageUrl || null,
-    fileUrl: fileUrl || null,
-    fileMetadata,
-    replyTo: replyTo || null,
-  });
+  // Atomically allocate strict monotonic per-conversation sequence number (`lastSeq`)
+  const bumpedConv = await Conversation.findByIdAndUpdate(
+    conversation._id,
+    {
+      $inc: { "metadata.lastSeq": 1, "metadata.messageCount": 1 },
+      $set: { lastMessageTime: new Date() },
+    },
+    { new: true }
+  );
+  const nextSeq = bumpedConv?.metadata?.lastSeq || 1;
+
+  let message;
+  try {
+    message = await Message.create({
+      senderId,
+      receiverId: targetReceiverId,
+      conversationId: conversation._id,
+      seq: nextSeq,
+      clientMessageId: clientMessageId || undefined,
+      content,
+      messageType,
+      imageUrl: imageUrl || null,
+      fileUrl: fileUrl || null,
+      fileMetadata,
+      replyTo: replyTo || null,
+    });
+  } catch (err) {
+    // Handle concurrent duplicate race via MongoDB partial unique index (E11000)
+    if (err?.code === 11000 && clientMessageId) {
+      const winner = await Message.findOne({ senderId, clientMessageId })
+        .populate("senderId", "username firstName lastName profileImage")
+        .populate("replyTo", "content senderId messageType isDeleted");
+      if (winner) {
+        return { ...sanitizeMessage(winner), deduplicated: true };
+      }
+    }
+    throw err;
+  }
 
   await Conversation.findByIdAndUpdate(conversation._id, {
     lastMessage: message._id,
     lastMessageTime: message.createdAt,
-    $inc: { "metadata.messageCount": 1 },
   });
 
   const keysToInvalidate = [
@@ -226,6 +329,10 @@ export const createAndSendMessage = async ({
   }
 
   const payload = sanitizeMessage(message);
+
+  if (clientMessageId) {
+    await saveIdempotentRecord("dm", senderId, clientMessageId, payload);
+  }
 
   if (io) {
     emitToUser(io, targetReceiverId, SOCKET_EVENTS.MESSAGE_RECEIVE, payload);

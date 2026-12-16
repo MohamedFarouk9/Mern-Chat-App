@@ -13,7 +13,9 @@ import { CACHE_KEYS, getOrSet } from "../infra/cache.js";
 import logger from "../infra/logger.js";
 import User from "../modules/users/user.model.js";
 import Conversation from "../modules/messaging/conversation.model.js";
+import Channel from "../modules/guilds/channel.model.js";
 import * as presenceService from "./presenceService.js";
+import { roomCoalescer, shouldShedEvent } from "./backpressureEngine.js";
 
 /** @type {{ activeSockets: number, totalConnections: number, totalEvents: number, adapterMode: string }} */
 const socketMetrics = {
@@ -169,6 +171,11 @@ export const initSocket = async (server) => {
   }
   /** @type {any} */ (io).adapterMode = socketMetrics.adapterMode;
 
+  // Bind 100ms Hot-Room Coalescing Engine to Socket.IO room broadcasts
+  roomCoalescer.setEmitter((roomKey, eventName, payload) => {
+    io.to(roomKey).emit(eventName, payload);
+  });
+
   /* --------------------------------------------------------------------------
      Socket Middleware: Authenticate connection using strict access JWT
      -------------------------------------------------------------------------- */
@@ -261,6 +268,87 @@ export const initSocket = async (server) => {
     });
 
     /* --------------------------------------------------------------------------
+       Guild Channel Rooms (Phase 3 Discord Channels + Hot-Room Coalesced Fan-out)
+       -------------------------------------------------------------------------- */
+    socket.on(SOCKET_EVENTS.CHANNEL_JOIN, async (data) => {
+      socketMetrics.totalEvents += 1;
+      const channelId = data?.channelId;
+      if (!channelId || !mongoose.Types.ObjectId.isValid(channelId)) {
+        return;
+      }
+
+      if (mongoose.connection.readyState === 1) {
+        try {
+          const exists = await Channel.exists({ _id: channelId });
+          if (!exists) return;
+        } catch {
+          return;
+        }
+      }
+
+      socket.join(`channel:${channelId}`);
+    });
+
+    socket.on(SOCKET_EVENTS.CHANNEL_LEAVE, (data) => {
+      socketMetrics.totalEvents += 1;
+      const channelId = data?.channelId;
+      if (!channelId) return;
+      socket.leave(`channel:${channelId}`);
+    });
+
+    socket.on(SOCKET_EVENTS.CHANNEL_TYPING, (data) => {
+      socketMetrics.totalEvents += 1;
+      if (shouldShedEvent("ephemeral")) return;
+      const channelId = data?.channelId;
+      if (!channelId) return;
+
+      socket.to(`channel:${channelId}`).emit(SOCKET_EVENTS.CHANNEL_TYPING, {
+        userId,
+        channelId,
+      });
+    });
+
+    socket.on(SOCKET_EVENTS.CHANNEL_STOPPED_TYPING, (data) => {
+      socketMetrics.totalEvents += 1;
+      if (shouldShedEvent("ephemeral")) return;
+      const channelId = data?.channelId;
+      if (!channelId) return;
+
+      socket.to(`channel:${channelId}`).emit(SOCKET_EVENTS.CHANNEL_STOPPED_TYPING, {
+        userId,
+        channelId,
+      });
+    });
+
+    /* --------------------------------------------------------------------------
+       LiveKit WebRTC Signaling Helpers (Active Speaker & Direct Call Invites)
+       -------------------------------------------------------------------------- */
+    socket.on(SOCKET_EVENTS.MEDIA_ACTIVE_SPEAKER, (data) => {
+      socketMetrics.totalEvents += 1;
+      if (shouldShedEvent("ephemeral")) return;
+      const channelId = data?.channelId;
+      if (!channelId) return;
+
+      socket.to(`channel:${channelId}`).emit(SOCKET_EVENTS.MEDIA_ACTIVE_SPEAKER, {
+        channelId,
+        userId,
+        speaking: Boolean(data?.speaking),
+      });
+    });
+
+    socket.on(SOCKET_EVENTS.MEDIA_CALL_INVITE, (data) => {
+      socketMetrics.totalEvents += 1;
+      const targetUserId = data?.targetUserId;
+      if (!targetUserId) return;
+
+      emitToUser(io, targetUserId, SOCKET_EVENTS.MEDIA_CALL_INVITE, {
+        callerId: userId,
+        conversationId: data.conversationId,
+        mode: data.mode || "voice",
+      });
+    });
+
+    /* --------------------------------------------------------------------------
        Delivery & Read Receipts
        -------------------------------------------------------------------------- */
     socket.on(SOCKET_EVENTS.MESSAGE_DELIVERED, (data) => {
@@ -282,10 +370,11 @@ export const initSocket = async (server) => {
     });
 
     /* --------------------------------------------------------------------------
-       Typing Indicators
+       Typing Indicators (shed gracefully under elevated event-loop lag)
        -------------------------------------------------------------------------- */
     socket.on(SOCKET_EVENTS.USER_TYPING, (data) => {
       socketMetrics.totalEvents += 1;
+      if (shouldShedEvent("ephemeral")) return;
       const { conversationId, receiverId } = data || {};
       if (!conversationId || !receiverId) return;
 
@@ -297,6 +386,7 @@ export const initSocket = async (server) => {
 
     socket.on(SOCKET_EVENTS.USER_STOPPED_TYPING, (data) => {
       socketMetrics.totalEvents += 1;
+      if (shouldShedEvent("ephemeral")) return;
       const { conversationId, receiverId } = data || {};
       if (!conversationId || !receiverId) return;
 

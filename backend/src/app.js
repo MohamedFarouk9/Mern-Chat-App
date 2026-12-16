@@ -19,11 +19,16 @@ import { getMongoStatus } from "./infra/mongo.js";
 import { isRedisReady } from "./infra/redis.js";
 import { getSocketMetrics } from "./gateway/socketGateway.js";
 import { getOnlineUsersCount } from "./gateway/presenceService.js";
+import { getBackpressureMetrics } from "./gateway/backpressureEngine.js";
+import { getQueueMetrics } from "./infra/queue.js";
+import { getMediaMetrics } from "./modules/media/mediaRoomState.js";
 import authRoutes from "./modules/auth/auth.routes.js";
 import userRoutes from "./modules/users/user.routes.js";
 import messageRoutes from "./modules/messaging/message.routes.js";
 import notificationRoutes from "./modules/notifications/notification.routes.js";
 import friendRoutes from "./modules/friends/friend.routes.js";
+import guildRoutes from "./modules/guilds/guild.routes.js";
+import mediaRoutes from "./modules/media/media.routes.js";
 
 /**
  * Guards `/api/metrics` and `/metrics` in production when `METRICS_TOKEN` is configured.
@@ -74,7 +79,18 @@ export const createApp = () => {
         req.path === "/metrics",
     })
   );
-  app.use(express.json({ limit: "2mb" }));
+  // Capture raw body bytes specifically for LiveKit SHA-256 webhook verification
+  app.use(
+    express.json({
+      limit: "2mb",
+      type: ["application/json", "application/webhook+json"],
+      verify: (req, _res, buf) => {
+        if (req.originalUrl?.startsWith("/api/media/webhook")) {
+          /** @type {any} */ (req).rawBody = buf;
+        }
+      },
+    })
+  );
   app.use(express.urlencoded({ limit: "2mb", extended: true }));
   app.use(generalLimiter);
 
@@ -84,6 +100,8 @@ export const createApp = () => {
   app.use("/api/message", messageRoutes);
   app.use("/api/notification", notificationRoutes);
   app.use("/api/friend", friendRoutes);
+  app.use("/api/guilds", guildRoutes);
+  app.use("/api/media", mediaRoutes);
 
   // Fast Liveness Probe
   app.get("/api/health", (_req, res) => {
@@ -96,10 +114,12 @@ export const createApp = () => {
   });
 
   // Dependency Readiness Probe (200 when MongoDB is up, 503 otherwise; reports Redis mode)
-  app.get("/api/ready", (_req, res) => {
+  app.get("/api/ready", async (_req, res) => {
     const mongo = getMongoStatus();
     const redisReady = isRedisReady();
     const socket = getSocketMetrics();
+    const queues = getQueueMetrics();
+    const media = await getMediaMetrics();
     const ready = mongo.connected;
 
     res
@@ -117,6 +137,14 @@ export const createApp = () => {
             adapter: socket.adapterMode,
             activeSockets: socket.activeSockets,
           },
+          queues: {
+            driver: queues.driver,
+            dlqSize: queues.dlqSize,
+          },
+          media: {
+            activeRooms: media.activeRooms,
+            activeParticipants: media.activeParticipants,
+          },
         },
         timestamp: new Date().toISOString(),
       });
@@ -129,11 +157,17 @@ export const createApp = () => {
     const socketMetrics = getSocketMetrics();
     const onlineUsersCount = await getOnlineUsersCount();
     const httpMetrics = getHttpMetrics();
+    const backpressure = getBackpressureMetrics();
+    const queues = getQueueMetrics();
+    const media = await getMediaMetrics();
 
     res.json({
       app: APP_NAME,
       ...httpMetrics,
       socket: socketMetrics,
+      backpressure,
+      queues,
+      media,
       presence: {
         onlineUsersCount,
         backend: redisReady ? "redis" : "memory",
@@ -151,12 +185,18 @@ export const createApp = () => {
     const redisReady = isRedisReady();
     const socketMetrics = getSocketMetrics();
     const onlineUsersCount = await getOnlineUsersCount();
+    const backpressureMetrics = getBackpressureMetrics();
+    const queueMetrics = getQueueMetrics();
+    const mediaMetrics = await getMediaMetrics();
 
     const body = renderPrometheusMetrics({
       socketMetrics,
       onlineUsersCount,
       redisReady,
       mongoConnected: mongo.connected,
+      backpressureMetrics,
+      queueMetrics,
+      mediaMetrics,
     });
 
     res.setHeader("Content-Type", "text/plain; version=0.0.4; charset=utf-8");

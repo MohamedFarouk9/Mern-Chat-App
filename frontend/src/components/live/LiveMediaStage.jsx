@@ -14,18 +14,28 @@ import {
   Send,
   Menu,
   SlidersHorizontal,
+  Hand,
+  UserPlus,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useGuildStore } from '../../stores/guildStore';
 import { useUiStore } from '../../stores/uiStore';
 import { useAuth } from '../../context/AuthContext';
+import * as mediaApi from '../../services/api/mediaApi';
+import {
+  connectToLiveKitRoom,
+  SCREEN_SHARE_1080P60_CONSTRAINTS,
+} from '../../core/media/livekitClientAdapter';
 import { UserAvatar } from '../common/UserAvatar';
 import { cn } from '../../core/utils/cn';
 
+const OBJECT_ID_REGEX = /^[0-9a-fA-F]{24}$/;
+
 /**
- * Interactive Voice / Video / Screen-Share / Go-Live Stage Canvas.
- * Supports real browser `getUserMedia` (camera) & `getDisplayMedia` (screen share) previews
- * with guaranteed MediaStream track cleanup on unmount or leave, plus an inline Live Stage Chat.
+ * Interactive Voice / Video / 1080p60 Screen-Share / Go-Live Stage Canvas
+ * wired to PulseMesh's Phase 4 LiveKit SFU token/hand-raise/speaker-promotion APIs.
+ * Supports real browser `getUserMedia` (camera), `getDisplayMedia` (1080p60 screen share),
+ * active-speaker highlight ring, and guaranteed MediaStream track cleanup on unmount or leave.
  */
 export const LiveMediaStage = () => {
   const { user } = useAuth();
@@ -41,6 +51,14 @@ export const LiveMediaStage = () => {
   const [videoInputs, setVideoInputs] = useState([]);
   const [selectedMicId, setSelectedMicId] = useState('');
   const [selectedCamId, setSelectedCamId] = useState('');
+
+  // Phase 4 LiveKit SFU + Stage Raise Hand state
+  const [sfuMode, setSfuMode] = useState('local-webrtc-preview');
+  const [sfuRoomName, setSfuRoomName] = useState('');
+  const [handRaised, setHandRaised] = useState(false);
+  const [raisedHandsQueue, setRaisedHandsQueue] = useState([]);
+  const [activeSpeakers, setActiveSpeakers] = useState([]);
+  const livekitCleanupRef = useRef(null);
 
   const camVideoRef = useRef(null);
   const screenVideoRef = useRef(null);
@@ -83,21 +101,66 @@ export const LiveMediaStage = () => {
     (c) => c._id === selectedChannelId
   );
 
-  // Elapsed timer + media device enumeration per active room
+  // Elapsed timer + media device enumeration + LiveKit SFU token handshake
   useEffect(() => {
+    let active = true;
     setElapsedSeconds(0);
+    setHandRaised(false);
     const timer = setInterval(() => setElapsedSeconds((s) => s + 1), 1000);
+
     if (navigator.mediaDevices?.enumerateDevices) {
       navigator.mediaDevices
         .enumerateDevices()
         .then((list) => {
+          if (!active) return;
           setAudioInputs(list.filter((d) => d.kind === 'audioinput'));
           setVideoInputs(list.filter((d) => d.kind === 'videoinput'));
         })
         .catch(() => {});
     }
-    return () => clearInterval(timer);
-  }, [selectedChannelId]);
+
+    const initLiveKit = async () => {
+      if (!channel?._id || !OBJECT_ID_REGEX.test(channel._id)) {
+        setSfuMode('local-webrtc-preview');
+        return;
+      }
+      try {
+        const res = await mediaApi.requestMediaToken({
+          scope: 'channel',
+          channelId: channel._id,
+          mode: channel.type === 'stage' ? 'stage' : 'voice',
+        });
+        if (!active) return;
+        setSfuRoomName(res.roomName || '');
+        setRaisedHandsQueue(res.roster?.raisedHands || []);
+
+        const conn = await connectToLiveKitRoom({
+          livekitUrl: res.livekitUrl,
+          token: res.token,
+          onActiveSpeakers: (list) => {
+            if (active) setActiveSpeakers(list.map((s) => s.identity));
+          },
+        });
+        if (!active) {
+          await conn.disconnect();
+          return;
+        }
+        livekitCleanupRef.current = conn.disconnect;
+        setSfuMode(conn.mode);
+      } catch {
+        if (active) setSfuMode('local-webrtc-preview');
+      }
+    };
+
+    initLiveKit();
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+      livekitCleanupRef.current?.().catch(() => {});
+      livekitCleanupRef.current = null;
+    };
+  }, [channel?._id, channel?.type]);
 
   // Stop all active browser media tracks cleanly when streams change or unmount
   useEffect(() => {
@@ -157,10 +220,9 @@ export const LiveMediaStage = () => {
         toast.error('Screen sharing unavailable in this browser context');
         return;
       }
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
-        audio: true,
-      });
+      const stream = await navigator.mediaDevices.getDisplayMedia(
+        SCREEN_SHARE_1080P60_CONSTRAINTS
+      );
       stream.getVideoTracks()[0]?.addEventListener('ended', () => {
         setScreenStream(null);
         setScreenSharing(false);
@@ -172,11 +234,56 @@ export const LiveMediaStage = () => {
     }
   };
 
+  const handleToggleRaiseHand = async () => {
+    const nextRaised = !handRaised;
+    setHandRaised(nextRaised);
+    const selfName = user?.firstName || 'You';
+
+    if (OBJECT_ID_REGEX.test(channel._id)) {
+      try {
+        const res = await mediaApi.raiseStageHand(channel._id, nextRaised);
+        setRaisedHandsQueue(res.raisedHands || []);
+      } catch {
+        // Keep responsive local state
+      }
+    } else {
+      setRaisedHandsQueue((prev) =>
+        nextRaised
+          ? Array.from(new Set([...prev, selfName]))
+          : prev.filter((item) => item !== selfName)
+      );
+    }
+
+    toast.success(
+      nextRaised ? 'Hand raised — visible to Stage Hosts' : 'Hand lowered'
+    );
+  };
+
+  const handlePromoteRaisedHand = async (targetId) => {
+    if (OBJECT_ID_REGEX.test(channel._id)) {
+      try {
+        const res = await mediaApi.promoteStageSpeaker(channel._id, targetId, true);
+        setRaisedHandsQueue(res.roster?.raisedHands || []);
+        toast.success('Promoted viewer to Stage Speaker');
+        return;
+      } catch (err) {
+        toast.error(err?.response?.data?.message || 'Permission denied');
+        return;
+      }
+    }
+    setRaisedHandsQueue((prev) => prev.filter((item) => item !== targetId));
+    toast.success(`Promoted ${targetId} to Stage Speaker`);
+  };
+
   const handleLeave = () => {
     camStream?.getTracks().forEach((t) => t.stop());
     screenStream?.getTracks().forEach((t) => t.stop());
     setCamStream(null);
     setScreenStream(null);
+    livekitCleanupRef.current?.().catch(() => {});
+    if (sfuRoomName) {
+      mediaApi.leaveMediaRoom(sfuRoomName).catch(() => {});
+    }
     leaveMediaChannel();
   };
 
@@ -221,6 +328,17 @@ export const LiveMediaStage = () => {
           <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border)] font-mono text-[11px] text-emerald-400">
             {String(Math.floor(elapsedSeconds / 60)).padStart(2, '0')}:
             {String(elapsedSeconds % 60).padStart(2, '0')}
+          </span>
+          <span
+            title="WebRTC Transport Topology"
+            className={cn(
+              'hidden sm:inline-flex px-2 py-0.5 rounded-md border text-[10px] font-semibold',
+              sfuMode === 'livekit-sfu'
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                : 'bg-[var(--bg-surface)] border-[var(--border)] text-[var(--text-muted)]'
+            )}
+          >
+            {sfuMode === 'livekit-sfu' ? 'LiveKit SFU' : 'SFU Simulcast Ready'}
           </span>
         </div>
 
@@ -312,13 +430,39 @@ export const LiveMediaStage = () => {
             </div>
           )}
 
+          {/* Live Stage Raised-Hand Queue */}
+          {channel.type === 'stage' && raisedHandsQueue.length > 0 && (
+            <div className="px-4 py-2.5 rounded-2xl bg-[var(--bg-card)] border border-amber-500/35 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-amber-400 font-semibold">
+                <Hand size={14} />
+                <span>Raised Hands ({raisedHandsQueue.length}):</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {raisedHandsQueue.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => handlePromoteRaisedHand(item)}
+                    title="Promote to Stage Speaker"
+                    className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 text-[11px] font-medium flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>{item}</span>
+                    <UserPlus size={12} />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Participant Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 flex-1 content-start">
             {/* Local User Tile */}
             <div
               className={cn(
-                'rounded-2xl bg-[var(--bg-card)] border-2 p-4 flex flex-col items-center justify-center min-h-[170px] relative overflow-hidden',
-                !micMuted ? 'border-emerald-500/60' : 'border-[var(--border)]'
+                'rounded-2xl bg-[var(--bg-card)] border-2 p-4 flex flex-col items-center justify-center min-h-[170px] relative overflow-hidden transition-all',
+                !micMuted || activeSpeakers.includes(user?._id)
+                  ? 'border-emerald-400 ring-2 ring-emerald-500/30 shadow-[0_0_20px_rgba(16,185,129,0.2)]'
+                  : 'border-[var(--border)]'
               )}
             >
               {camEnabled && camStream ? (
@@ -410,7 +554,7 @@ export const LiveMediaStage = () => {
             <button
               type="button"
               onClick={toggleScreenShare}
-              title={screenSharing ? 'Stop Screen Share' : 'Share Screen'}
+              title={screenSharing ? 'Stop Screen Share' : 'Share Screen (1080p60)'}
               className={cn(
                 'p-3.5 rounded-full border transition-colors cursor-pointer',
                 screenSharing
@@ -420,6 +564,22 @@ export const LiveMediaStage = () => {
             >
               {screenSharing ? <MonitorOff size={19} /> : <MonitorUp size={19} />}
             </button>
+
+            {channel.type === 'stage' && (
+              <button
+                type="button"
+                onClick={handleToggleRaiseHand}
+                title={handRaised ? 'Lower Hand' : 'Raise Hand to Speak'}
+                className={cn(
+                  'p-3.5 rounded-full border transition-colors cursor-pointer',
+                  handRaised
+                    ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                    : 'bg-[var(--bg-card)] border-[var(--border)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                )}
+              >
+                <Hand size={19} />
+              </button>
+            )}
 
             <button
               type="button"

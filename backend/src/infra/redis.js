@@ -11,6 +11,8 @@ let primaryClient = null;
 let pubClient = null;
 /** @type {Redis | null} */
 let subClient = null;
+/** @type {Redis[]} */
+const auxClients = [];
 
 /**
  * Builds standard ioredis options with bounded boot retries so unreachable local Redis
@@ -153,15 +155,52 @@ async function closeClientSafely(client) {
 }
 
 /**
+ * Creates a dedicated Redis connection configured specifically for BullMQ (`Queue` / `Worker`).
+ * BullMQ mandates `maxRetriesPerRequest: null` so blocking BZPOPMIN worker commands never throw retry errors.
+ *
+ * @returns {Promise<Redis | null>} Connected ioredis instance for BullMQ or null in memory fallback.
+ */
+export const createBullMqConnection = async () => {
+  if (!isRedisReady() || process.env.REDIS_DISABLED === "true") {
+    return null;
+  }
+
+  const redisUrl = process.env.REDIS_URL || "redis://127.0.0.1:6379";
+
+  try {
+    const client = new Redis(redisUrl, {
+      lazyConnect: true,
+      maxRetriesPerRequest: null,
+      enableReadyCheck: false,
+    });
+
+    client.on("error", (err) => {
+      logger.warn("BullMQ Redis client error", { message: err.message });
+    });
+
+    await client.connect();
+    auxClients.push(client);
+    return client;
+  } catch (error) {
+    logger.warn("Failed to create dedicated BullMQ Redis connection", {
+      message: error.message,
+    });
+    return null;
+  }
+};
+
+/**
  * Gracefully disconnects all Redis clients during application shutdown.
  *
  * @returns {Promise<void>}
  */
 export const closeRedis = async () => {
+  const auxList = auxClients.splice(0, auxClients.length);
   await Promise.all([
     closeClientSafely(pubClient),
     closeClientSafely(subClient),
     closeClientSafely(primaryClient),
+    ...auxList.map((client) => closeClientSafely(client)),
   ]);
   pubClient = null;
   subClient = null;

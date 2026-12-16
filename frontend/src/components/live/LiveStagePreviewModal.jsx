@@ -18,6 +18,11 @@ import { useUiStore } from '../../stores/uiStore';
 import { useChatStore } from '../../stores/chatStore';
 import { useGuildStore } from '../../stores/guildStore';
 import { useAuth } from '../../context/AuthContext';
+import * as mediaApi from '../../services/api/mediaApi';
+import {
+  connectToLiveKitRoom,
+  SCREEN_SHARE_1080P60_CONSTRAINTS,
+} from '../../core/media/livekitClientAdapter';
 import { UserAvatar } from '../common/UserAvatar';
 import { cn } from '../../core/utils/cn';
 
@@ -78,21 +83,26 @@ export const LiveStagePreviewModal = () => {
   const [videoInputs, setVideoInputs] = useState([]);
   const [selectedMicId, setSelectedMicId] = useState('');
   const [selectedCamId, setSelectedCamId] = useState('');
+  const [sfuMode, setSfuMode] = useState('local-webrtc-preview');
 
   const camVideoRef = useRef(null);
   const screenVideoRef = useRef(null);
+  const livekitCleanupRef = useRef(null);
+  const sfuRoomRef = useRef('');
 
   const other =
     draftRecipient ||
     selectedConv?.participants?.find((p) => (p._id || p) !== user?._id);
 
-  // Elapsed timer + device enumeration while overlay is open
+  // Elapsed timer + device enumeration + Phase 4 DM LiveKit token handshake
   useEffect(() => {
     if (!liveStageModalOpen) {
       setElapsedSeconds(0);
+      setSfuMode('local-webrtc-preview');
       return undefined;
     }
 
+    let active = true;
     const timer = setInterval(() => {
       setElapsedSeconds((s) => s + 1);
     }, 1000);
@@ -101,14 +111,44 @@ export const LiveStagePreviewModal = () => {
       navigator.mediaDevices
         .enumerateDevices()
         .then((list) => {
+          if (!active) return;
           setAudioInputs(list.filter((d) => d.kind === 'audioinput'));
           setVideoInputs(list.filter((d) => d.kind === 'videoinput'));
         })
         .catch(() => {});
     }
 
-    return () => clearInterval(timer);
-  }, [liveStageModalOpen]);
+    if (selectedConv?._id && /^[0-9a-fA-F]{24}$/.test(selectedConv._id)) {
+      mediaApi
+        .requestMediaToken({
+          scope: 'dm',
+          conversationId: selectedConv._id,
+          mode: liveStageMode,
+        })
+        .then(async (res) => {
+          if (!active) return;
+          sfuRoomRef.current = res.roomName || '';
+          const conn = await connectToLiveKitRoom({
+            livekitUrl: res.livekitUrl,
+            token: res.token,
+          });
+          if (!active) {
+            await conn.disconnect();
+            return;
+          }
+          livekitCleanupRef.current = conn.disconnect;
+          setSfuMode(conn.mode);
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+      livekitCleanupRef.current?.().catch(() => {});
+      livekitCleanupRef.current = null;
+    };
+  }, [liveStageModalOpen, selectedConv?._id, liveStageMode]);
 
   // Attach & clean up camera MediaStream
   useEffect(() => {
@@ -153,6 +193,12 @@ export const LiveStagePreviewModal = () => {
     setScreenStream(null);
     setCamActive(false);
     setScreenActive(false);
+    livekitCleanupRef.current?.().catch(() => {});
+    livekitCleanupRef.current = null;
+    if (sfuRoomRef.current) {
+      mediaApi.leaveMediaRoom(sfuRoomRef.current).catch(() => {});
+      sfuRoomRef.current = '';
+    }
     closeLiveStageModal();
   };
 
@@ -193,10 +239,9 @@ export const LiveStagePreviewModal = () => {
         toast.error('Screen sharing unavailable in this browser context');
         return;
       }
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
-        audio: true,
-      });
+      const stream = await navigator.mediaDevices.getDisplayMedia(
+        SCREEN_SHARE_1080P60_CONSTRAINTS
+      );
       stream.getVideoTracks()[0]?.addEventListener('ended', () => {
         setScreenStream(null);
         setScreenActive(false);
@@ -368,8 +413,10 @@ export const LiveStagePreviewModal = () => {
                   ? `${other.firstName} ${other.lastName}`
                   : 'Waiting for Peer'}
               </p>
-              <span className="mt-1 text-[10px] text-[var(--text-muted)]">
-                LiveKit SFU WebRTC Ready (Phase 4)
+              <span className="mt-1 text-[10px] text-emerald-400 font-medium">
+                {sfuMode === 'livekit-sfu'
+                  ? 'Connected via LiveKit SFU'
+                  : 'LiveKit SFU WebRTC Ready'}
               </span>
             </div>
           </div>

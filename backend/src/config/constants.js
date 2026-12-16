@@ -112,6 +112,8 @@ export const API_ENDPOINTS = {
   MESSAGE: "/api/message",
   FRIEND: "/api/friend",
   NOTIFICATION: "/api/notification",
+  GUILDS: "/api/guilds",
+  MEDIA: "/api/media",
 };
 
 /** @type {Record<string, string>} */
@@ -127,6 +129,22 @@ export const SOCKET_EVENTS = {
 
   CONVERSATION_JOIN: "conversation:join",
   CONVERSATION_LEAVE: "conversation:leave",
+
+  CHANNEL_JOIN: "channel:join",
+  CHANNEL_LEAVE: "channel:leave",
+  CHANNEL_MESSAGE: "channel:message",
+  CHANNEL_MESSAGE_BATCH: "channel:message-batch",
+  CHANNEL_TYPING: "channel:typing",
+  CHANNEL_STOPPED_TYPING: "channel:stopped-typing",
+  GUILD_CHANNEL_CREATED: "guild:channel-created",
+  GUILD_MEMBER_JOINED: "guild:member-joined",
+
+  MEDIA_ROSTER_UPDATED: "media:roster-updated",
+  MEDIA_STAGE_HAND_RAISED: "media:stage-hand-raised",
+  MEDIA_STAGE_SPEAKER_PROMOTED: "media:stage-speaker-promoted",
+  MEDIA_ACTIVE_SPEAKER: "media:active-speaker",
+  MEDIA_SCREEN_SHARE_CHANGED: "media:screen-share-changed",
+  MEDIA_CALL_INVITE: "media:call-invite",
 
   MESSAGE_SEND: "message:send",
   MESSAGE_RECEIVE: "message:receive",

@@ -23,6 +23,16 @@ const eventLoopHistogram = monitorEventLoopDelay({ resolution: 20 });
 eventLoopHistogram.enable();
 
 /**
+ * Returns the instantaneous p95 Node.js event-loop delay in milliseconds.
+ * Used by the Hot-Room Backpressure Engine for non-blocking O(1) load shedding decisions.
+ *
+ * @returns {number} p95 event-loop lag in milliseconds.
+ */
+export const getCurrentEventLoopLagMs = () => {
+  return Number((eventLoopHistogram.percentile(95) / 1e6).toFixed(2));
+};
+
+/**
  * Records a single HTTP request duration into the bounded rolling ring buffer.
  *
  * @param {number} durationMs - Request duration in milliseconds.
@@ -145,6 +155,9 @@ export const getHttpMetrics = () => {
  * @param {number} context.onlineUsersCount - Active online users from PresenceService.
  * @param {boolean} context.redisReady - Whether Redis is connected.
  * @param {boolean} context.mongoConnected - Whether MongoDB is connected.
+ * @param {Record<string, any>} [context.backpressureMetrics] - Hot-Room Backpressure counters.
+ * @param {Record<string, any>} [context.queueMetrics] - BullMQ / Async Queue counters.
+ * @param {Record<string, any>} [context.mediaMetrics] - LiveKit SFU room/participant counters.
  * @returns {string} Prometheus plain-text metrics payload.
  */
 export const renderPrometheusMetrics = ({
@@ -152,8 +165,18 @@ export const renderPrometheusMetrics = ({
   onlineUsersCount,
   redisReady,
   mongoConnected,
+  backpressureMetrics,
+  queueMetrics,
+  mediaMetrics,
 }) => {
   const snapshot = getHttpMetrics();
+  const tierCode =
+    backpressureMetrics?.loadTier === "CRITICAL"
+      ? 2
+      : backpressureMetrics?.loadTier === "ELEVATED"
+        ? 1
+        : 0;
+
   const lines = [
     "# HELP pulsemesh_http_requests_total Total HTTP requests processed",
     "# TYPE pulsemesh_http_requests_total counter",
@@ -193,6 +216,39 @@ export const renderPrometheusMetrics = ({
     "# TYPE pulsemesh_dependency_up gauge",
     `pulsemesh_dependency_up{dependency="mongodb"} ${mongoConnected ? 1 : 0}`,
     `pulsemesh_dependency_up{dependency="redis"} ${redisReady ? 1 : 0}`,
+    "# HELP pulsemesh_backpressure_load_tier Current load shedding tier (0=NORMAL,1=ELEVATED,2=CRITICAL)",
+    "# TYPE pulsemesh_backpressure_load_tier gauge",
+    `pulsemesh_backpressure_load_tier ${tierCode}`,
+    "# HELP pulsemesh_backpressure_coalesced_batches_total Coalesced 100ms hot-room frame batches flushed",
+    "# TYPE pulsemesh_backpressure_coalesced_batches_total counter",
+    `pulsemesh_backpressure_coalesced_batches_total ${backpressureMetrics?.batchesFlushed || 0}`,
+    "# HELP pulsemesh_backpressure_events_saved_total Individual Socket.IO broadcasts eliminated by batching",
+    "# TYPE pulsemesh_backpressure_events_saved_total counter",
+    `pulsemesh_backpressure_events_saved_total ${backpressureMetrics?.eventsSaved || 0}`,
+    "# HELP pulsemesh_backpressure_shed_total Low-priority events shed during event-loop pressure",
+    "# TYPE pulsemesh_backpressure_shed_total counter",
+    `pulsemesh_backpressure_shed_total{priority="ephemeral"} ${backpressureMetrics?.shedEphemeral || 0}`,
+    `pulsemesh_backpressure_shed_total{priority="low"} ${backpressureMetrics?.shedLow || 0}`,
+    "# HELP pulsemesh_queue_jobs_total Background async queue job counters",
+    "# TYPE pulsemesh_queue_jobs_total counter",
+    `pulsemesh_queue_jobs_total{status="enqueued"} ${queueMetrics?.enqueued || 0}`,
+    `pulsemesh_queue_jobs_total{status="completed"} ${queueMetrics?.completed || 0}`,
+    `pulsemesh_queue_jobs_total{status="failed"} ${queueMetrics?.failed || 0}`,
+    "# HELP pulsemesh_queue_dlq_size Dead-Letter Queue size of exhausted background jobs",
+    "# TYPE pulsemesh_queue_dlq_size gauge",
+    `pulsemesh_queue_dlq_size ${queueMetrics?.dlqSize || 0}`,
+    "# HELP pulsemesh_media_active_rooms Active LiveKit Voice/Video/Stage rooms",
+    "# TYPE pulsemesh_media_active_rooms gauge",
+    `pulsemesh_media_active_rooms ${mediaMetrics?.activeRooms || 0}`,
+    "# HELP pulsemesh_media_active_participants Active participants connected across LiveKit rooms",
+    "# TYPE pulsemesh_media_active_participants gauge",
+    `pulsemesh_media_active_participants ${mediaMetrics?.activeParticipants || 0}`,
+    "# HELP pulsemesh_media_tokens_minted_total Total RBAC-scoped LiveKit room tokens issued",
+    "# TYPE pulsemesh_media_tokens_minted_total counter",
+    `pulsemesh_media_tokens_minted_total ${mediaMetrics?.tokensMinted || 0}`,
+    "# HELP pulsemesh_media_webhooks_total Total LiveKit SFU webhooks verified and processed",
+    "# TYPE pulsemesh_media_webhooks_total counter",
+    `pulsemesh_media_webhooks_total ${mediaMetrics?.webhooksProcessed || 0}`,
   ];
 
   return lines.join("\n") + "\n";

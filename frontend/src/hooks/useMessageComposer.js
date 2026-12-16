@@ -134,6 +134,7 @@ export function useMessageComposer() {
       const payload = {
         ...(selectedConv?._id ? { conversationId: selectedConv._id } : {}),
         receiverId,
+        clientMessageId,
         content: effectiveContent,
         ...(replyToMsg?._id ? { replyTo: replyToMsg._id } : {}),
       };

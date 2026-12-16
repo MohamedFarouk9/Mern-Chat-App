@@ -7,9 +7,11 @@ import http from "http";
 import validateEnv from "./config/envConfig.js";
 import connectDB, { disconnectDB, dropStaleConversationIndex } from "./infra/mongo.js";
 import { closeRedis, initRedis } from "./infra/redis.js";
+import { closeQueues, initQueues } from "./infra/queue.js";
 import { configureRateLimitersWithRedis } from "./shared/middleware/rateLimiter.js";
 import { stopMetricsMonitor } from "./infra/metrics.js";
 import logger, { closeLogger } from "./infra/logger.js";
+import { flushAllCoalescers } from "./gateway/backpressureEngine.js";
 import { initSocket } from "./gateway/socketGateway.js";
 import { createApp } from "./app.js";
 
@@ -18,6 +20,7 @@ validateEnv();
 await connectDB();
 await dropStaleConversationIndex();
 await initRedis();
+await initQueues();
 configureRateLimitersWithRedis();
 
 const app = createApp();
@@ -52,8 +55,10 @@ const shutdown = async (signal) => {
 
   try {
     stopMetricsMonitor();
+    flushAllCoalescers();
     await new Promise((resolve) => io.close(() => resolve()));
     await new Promise((resolve) => server.close(() => resolve()));
+    await closeQueues();
     await disconnectDB();
     await closeRedis();
     await closeLogger();
