@@ -1,39 +1,34 @@
 import { useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { Search, Plus, MessageSquare, Mic, Headphones, Settings, X } from 'lucide-react';
+import { Search, Plus, MessageSquare, X } from 'lucide-react';
 import { useChatStore } from '../../stores/chatStore';
 import { useUiStore } from '../../stores/uiStore';
 import { useAuth } from '../../context/AuthContext';
-import { useSocket } from '../../context/SocketContext';
 import { ConversationItem } from './ConversationItem';
+import { UserVoiceDock } from '../layout/UserVoiceDock';
 import { cn } from '../../core/utils/cn';
 
 /**
  * Conversations Sidebar with real-time search filtering, loading skeletons,
- * responsive mobile slide-over support, and a Discord-style user voice dock.
+ * responsive mobile slide-over support, and the shared `UserVoiceDock`.
  *
  * @param {{ isLoading?: boolean }} props
  */
 export const Sidebar = ({ isLoading = false }) => {
   const [searchTerm, setSearchTerm] = useState('');
-  const [micMuted, setMicMuted] = useState(false);
-  const [deafened, setDeafened] = useState(false);
 
   const conversations = useChatStore((s) => s.conversations);
   const { user } = useAuth();
-  const { isConnected } = useSocket();
 
   const {
     mobileSidebarOpen,
     setMobileSidebarOpen,
     setNewChatModalOpen,
-    setProfileModalOpen,
   } = useUiStore(
     useShallow((s) => ({
       mobileSidebarOpen: s.mobileSidebarOpen,
       setMobileSidebarOpen: s.setMobileSidebarOpen,
       setNewChatModalOpen: s.setNewChatModalOpen,
-      setProfileModalOpen: s.setProfileModalOpen,
     }))
   );
 
@@ -49,11 +44,8 @@ export const Sidebar = ({ isLoading = false }) => {
     });
   }, [conversations, searchTerm, user?._id]);
 
-  const initials = `${user?.firstName?.[0] || ''}${user?.lastName?.[0] || ''}`.toUpperCase() || 'PM';
-
   return (
     <>
-      {/* Mobile Backdrop */}
       {mobileSidebarOpen && (
         <div
           onClick={() => setMobileSidebarOpen(false)}
@@ -68,7 +60,6 @@ export const Sidebar = ({ isLoading = false }) => {
           mobileSidebarOpen ? 'translate-x-0' : '-translate-x-[130%] md:translate-x-0'
         )}
       >
-        {/* Header */}
         <div className="h-16 px-4 border-b border-[var(--border)] flex justify-between items-center bg-[var(--bg-card)] shrink-0">
           <h2 className="text-base font-bold flex items-center gap-2 text-[var(--text-primary)]">
             <MessageSquare size={18} className="text-[var(--primary)]" />
@@ -93,7 +84,6 @@ export const Sidebar = ({ isLoading = false }) => {
           </div>
         </div>
 
-        {/* Search Filter */}
         <div className="p-3 border-b border-[var(--border)] shrink-0">
           <div className="relative">
             <input
@@ -119,7 +109,6 @@ export const Sidebar = ({ isLoading = false }) => {
           </div>
         </div>
 
-        {/* Conversation List */}
         <div className="flex-1 overflow-y-auto min-h-0">
           {isLoading ? (
             <div className="p-3 space-y-3">
@@ -161,75 +150,7 @@ export const Sidebar = ({ isLoading = false }) => {
           )}
         </div>
 
-        {/* Discord-style Bottom User Status & Voice Controls Dock */}
-        <div className="h-14 px-3 bg-[var(--bg-card)] border-t border-[var(--border)] flex items-center justify-between gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setProfileModalOpen(true)}
-            className="flex items-center gap-2.5 min-w-0 text-left hover:bg-[var(--bg-hover)] p-1.5 rounded-lg transition-colors cursor-pointer flex-1"
-          >
-            <div className="relative shrink-0">
-              {user?.profileImage ? (
-                <img
-                  src={user.profileImage}
-                  alt={user.username}
-                  className="w-8 h-8 rounded-full object-cover"
-                />
-              ) : (
-                <div className="w-8 h-8 rounded-full bg-[var(--primary)] text-white text-xs font-bold flex items-center justify-center">
-                  {initials}
-                </div>
-              )}
-              <span
-                className={cn(
-                  'absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-[var(--bg-card)]',
-                  isConnected ? 'bg-[var(--online)]' : 'bg-[var(--offline)]'
-                )}
-              />
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                {user?.firstName} {user?.lastName}
-              </p>
-              <p className="text-[10px] text-[var(--text-muted)] truncate">
-                @{user?.username} · {isConnected ? 'Connected' : 'Reconnecting'}
-              </p>
-            </div>
-          </button>
-
-          <div className="flex items-center gap-0.5 text-[var(--text-secondary)]">
-            <button
-              type="button"
-              onClick={() => setMicMuted((m) => !m)}
-              title={micMuted ? 'Unmute Mic (Preview)' : 'Mute Mic (Preview)'}
-              className={cn(
-                'p-1.5 rounded-lg hover:bg-[var(--bg-hover)] transition-colors cursor-pointer',
-                micMuted && 'text-red-400 bg-red-500/10'
-              )}
-            >
-              <Mic size={15} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setDeafened((d) => !d)}
-              title={deafened ? 'Undeafen (Preview)' : 'Deafen (Preview)'}
-              className={cn(
-                'p-1.5 rounded-lg hover:bg-[var(--bg-hover)] transition-colors cursor-pointer',
-                deafened && 'text-red-400 bg-red-500/10'
-              )}
-            >
-              <Headphones size={15} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setProfileModalOpen(true)}
-              title="Profile Settings"
-              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
-            >
-              <Settings size={15} />
-            </button>
-          </div>
-        </div>
+        <UserVoiceDock />
       </aside>
     </>
   );

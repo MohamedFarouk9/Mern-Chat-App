@@ -1,26 +1,28 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams, Link } from 'react-router-dom';
+import { useSearchParams, Link } from 'react-router-dom';
+import { CheckCircle2, XCircle, Loader2, MailCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { CheckCircle2, XCircle, Loader2 } from 'lucide-react';
+import { AuthCardLayout } from '../components/common/AuthCardLayout';
 
+/**
+ * PulseMesh Email Verification Landing Page.
+ */
 export const VerifyEmail = () => {
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token');
-  const navigate = useNavigate();
   const { verifyEmailToken } = useAuth();
 
-  const [status, setStatus] = useState('verifying'); // verifying, success, error
-  const [message, setMessage] = useState('');
+  const [status, setStatus] = useState(token ? 'verifying' : 'error');
+  const [message, setMessage] = useState(
+    token ? '' : 'No verification token provided.'
+  );
 
   useEffect(() => {
-    if (!token) {
-      setStatus('error');
-      setMessage('No verification token provided.');
-      return;
-    }
+    if (!token) return;
 
-    const verifyToken = async () => {
-      const result = await verifyEmailToken(token);
+    let cancelled = false;
+    verifyEmailToken(token).then((result) => {
+      if (cancelled) return;
       if (result.success) {
         setStatus('success');
         setMessage(result.message || 'Email verified successfully!');
@@ -28,44 +30,60 @@ export const VerifyEmail = () => {
         setStatus('error');
         setMessage(result.message);
       }
-    };
+    });
 
-    verifyToken();
-  }, [token]);
+    return () => {
+      cancelled = true;
+    };
+  }, [token, verifyEmailToken]);
 
   return (
-    <div className="auth-page">
-      <div className="auth-card" style={{ textAlign: 'center' }}>
+    <AuthCardLayout icon={<MailCheck size={22} />} title="Email Verification">
+      <div className="text-center py-4">
         {status === 'verifying' && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px' }}>
-            <Loader2 size={48} color="var(--primary)" className="animate-spin" />
-            <h2>Verifying Email...</h2>
-            <p className="text-muted">Please wait while we verify your email address.</p>
+          <div className="flex flex-col items-center gap-4">
+            <Loader2 size={44} className="text-[var(--primary)] animate-spin" />
+            <h2 className="text-base font-bold text-[var(--text-primary)]">
+              Verifying Email...
+            </h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              Please wait while we verify your email address.
+            </p>
           </div>
         )}
 
         {status === 'success' && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px' }}>
-            <CheckCircle2 size={48} color="var(--success)" />
-            <h2>Verification Successful!</h2>
-            <p className="text-muted">{message}</p>
-            <Link to="/login" className="btn-primary" style={{ display: 'inline-block', textDecoration: 'none', marginTop: '16px' }}>
+          <div className="flex flex-col items-center gap-4">
+            <CheckCircle2 size={44} className="text-[var(--success)]" />
+            <h2 className="text-base font-bold text-[var(--text-primary)]">
+              Verification Successful!
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)]">{message}</p>
+            <Link
+              to="/login"
+              className="btn-primary inline-block no-underline mt-2 text-center"
+            >
               Proceed to Login
             </Link>
           </div>
         )}
 
         {status === 'error' && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px' }}>
-            <XCircle size={48} color="var(--danger)" />
-            <h2>Verification Failed</h2>
-            <p className="text-muted">{message}</p>
-            <Link to="/login" className="btn-secondary" style={{ display: 'inline-block', textDecoration: 'none', marginTop: '16px' }}>
+          <div className="flex flex-col items-center gap-4">
+            <XCircle size={44} className="text-[var(--danger)]" />
+            <h2 className="text-base font-bold text-[var(--text-primary)]">
+              Verification Failed
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)]">{message}</p>
+            <Link
+              to="/login"
+              className="btn-secondary inline-block no-underline mt-2"
+            >
               Back to Login
             </Link>
           </div>
         )}
       </div>
-    </div>
+    </AuthCardLayout>
   );
 };

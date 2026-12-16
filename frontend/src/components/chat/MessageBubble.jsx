@@ -9,37 +9,36 @@ import {
   Trash2,
   FileText,
 } from 'lucide-react';
-import toast from 'react-hot-toast';
-import { useAuth } from '../../context/AuthContext';
-import { useChatStore } from '../../stores/chatStore';
+import { useMessageActions } from '../../hooks/useMessageActions';
 import { useUiStore } from '../../stores/uiStore';
-import * as messagingApi from '../../services/api/messagingApi';
 import { resolveMessageStrategy } from '../../core/patterns/messageRenderStrategy';
-import { AUDIT_CATEGORIES, logAudit } from '../../core/audit/auditLogger';
 import { cn } from '../../core/utils/cn';
 
 const QUICK_REACTIONS = ['❤️', '👍', '😂', '🔥', '🎉'];
 
 /**
  * Memoized chat message presenter powered by the Strategy Pattern
- * (`resolveMessageStrategy`) to decouple rendering rules from bubble layout.
- * Supports reply quotes, emoji reactions, inline edit, soft delete, and optimistic retry.
+ * (`resolveMessageStrategy`) and `useMessageActions`.
  *
- * @param {{ message: object, onRetryFailed?: (msg: object) => void }} props
+ * @param {{ message: object }} props
  */
-export const MessageBubble = memo(({ message, onRetryFailed }) => {
-  const { user } = useAuth();
-  const updateMessageReactions = useChatStore((s) => s.updateMessageReactions);
-  const markMessageDeleted = useChatStore((s) => s.markMessageDeleted);
-  const removeOptimisticMessage = useChatStore((s) => s.removeOptimisticMessage);
-  const setReplyingTo = useUiStore((s) => s.setReplyingTo);
-  const setEditingMessage = useUiStore((s) => s.setEditingMessage);
+export const MessageBubble = memo(({ message }) => {
+  const compactMode = useUiStore((s) => s.compactMode);
+  const {
+    currentUserId,
+    groupedReactions,
+    toggleReaction,
+    deleteMessage,
+    retryFailed,
+    discardFailed,
+    startReply,
+    startEdit,
+  } = useMessageActions(message);
 
   const senderId = message.senderId?._id || message.senderId;
-  const isMine = senderId === user?._id;
+  const isMine = senderId === currentUserId;
   const isOptimisticPending = message.optimisticStatus === 'sending';
   const isOptimisticFailed = message.optimisticStatus === 'failed';
-
   const strategy = resolveMessageStrategy(message);
 
   const time = useMemo(() => {
@@ -53,57 +52,11 @@ export const MessageBubble = memo(({ message, onRetryFailed }) => {
     }
   }, [message.createdAt]);
 
-  // Group reactions by emoji: [{ emoji, count, reactedByMe }]
-  const groupedReactions = useMemo(() => {
-    const map = new Map();
-    (message.reactions || []).forEach((r) => {
-      const uid = r.userId?._id || r.userId;
-      const entry = map.get(r.emoji) || {
-        emoji: r.emoji,
-        count: 0,
-        reactedByMe: false,
-      };
-      entry.count += 1;
-      if (uid === user?._id) entry.reactedByMe = true;
-      map.set(r.emoji, entry);
-    });
-    return Array.from(map.values());
-  }, [message.reactions, user?._id]);
-
-  const handleToggleReaction = async (emoji) => {
-    if (!message._id || isOptimisticPending || isOptimisticFailed) return;
-    const existing = groupedReactions.find((g) => g.emoji === emoji);
-    try {
-      const nextReactions = existing?.reactedByMe
-        ? await messagingApi.removeReaction(message._id, emoji)
-        : await messagingApi.addReaction(message._id, emoji);
-      updateMessageReactions(message._id, nextReactions);
-    } catch (error) {
-      toast.error(error?.response?.data?.message || 'Could not update reaction');
-    }
-  };
-
-  const handleDelete = async () => {
-    if (!message._id) return;
-    try {
-      await messagingApi.deleteMessage(message._id);
-      markMessageDeleted(message._id);
-      logAudit({
-        category: AUDIT_CATEGORIES.MESSAGING,
-        action: 'MESSAGE_DELETED',
-        status: 'info',
-        actorId: user?._id,
-        targetId: message._id,
-      });
-    } catch (error) {
-      toast.error(error?.response?.data?.message || 'Failed to delete message');
-    }
-  };
-
   return (
     <div
       className={cn(
-        'flex w-full pb-3 group px-2',
+        'flex w-full group px-2',
+        compactMode ? 'pb-1.5' : 'pb-3',
         isMine ? 'justify-end' : 'justify-start'
       )}
     >
@@ -113,7 +66,6 @@ export const MessageBubble = memo(({ message, onRetryFailed }) => {
           isMine ? 'items-end' : 'items-start'
         )}
       >
-        {/* Hover Action Toolbar */}
         {strategy.allowActions && !isOptimisticPending && !isOptimisticFailed && (
           <div
             className={cn(
@@ -125,7 +77,7 @@ export const MessageBubble = memo(({ message, onRetryFailed }) => {
               <button
                 key={emoji}
                 type="button"
-                onClick={() => handleToggleReaction(emoji)}
+                onClick={() => toggleReaction(emoji)}
                 className="w-6 h-6 text-xs rounded-md hover:bg-[var(--bg-hover)] flex items-center justify-center cursor-pointer"
                 title={`React with ${emoji}`}
               >
@@ -135,7 +87,7 @@ export const MessageBubble = memo(({ message, onRetryFailed }) => {
             <div className="w-px h-4 bg-[var(--border)] mx-0.5" />
             <button
               type="button"
-              onClick={() => setReplyingTo(message)}
+              onClick={startReply}
               title="Reply"
               className="p-1 text-[var(--text-secondary)] hover:text-[var(--primary)] hover:bg-[var(--bg-hover)] rounded-md cursor-pointer"
             >
@@ -145,7 +97,7 @@ export const MessageBubble = memo(({ message, onRetryFailed }) => {
               <>
                 <button
                   type="button"
-                  onClick={() => setEditingMessage(message)}
+                  onClick={startEdit}
                   title="Edit"
                   className="p-1 text-[var(--text-secondary)] hover:text-[var(--primary)] hover:bg-[var(--bg-hover)] rounded-md cursor-pointer"
                 >
@@ -153,7 +105,7 @@ export const MessageBubble = memo(({ message, onRetryFailed }) => {
                 </button>
                 <button
                   type="button"
-                  onClick={handleDelete}
+                  onClick={deleteMessage}
                   title="Delete"
                   className="p-1 text-[var(--text-secondary)] hover:text-red-400 hover:bg-red-500/10 rounded-md cursor-pointer"
                 >
@@ -164,10 +116,10 @@ export const MessageBubble = memo(({ message, onRetryFailed }) => {
           </div>
         )}
 
-        {/* Bubble Container */}
         <div
           className={cn(
-            'px-4 py-2.5 rounded-2xl relative transition-opacity',
+            'rounded-2xl relative transition-opacity',
+            compactMode ? 'px-3 py-1.5' : 'px-4 py-2.5',
             isMine
               ? 'bg-[var(--primary)] text-white rounded-br-sm'
               : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] rounded-bl-sm border border-[var(--border)]',
@@ -178,7 +130,6 @@ export const MessageBubble = memo(({ message, onRetryFailed }) => {
             boxShadow: isMine ? 'var(--shadow-glow)' : 'var(--shadow-sm)',
           }}
         >
-          {/* Reply-To Quote Snippet */}
           {!message.isDeleted && message.replyTo && (
             <div
               className={cn(
@@ -196,12 +147,10 @@ export const MessageBubble = memo(({ message, onRetryFailed }) => {
             </div>
           )}
 
-          {/* Strategy: Deleted Placeholder */}
           {strategy.kind === 'deleted' && (
             <p className="text-xs italic opacity-75">{strategy.fallbackLabel}</p>
           )}
 
-          {/* Strategy: Image / File Preview */}
           {strategy.showMedia && message.imageUrl && (
             <a
               href={message.imageUrl}
@@ -230,14 +179,12 @@ export const MessageBubble = memo(({ message, onRetryFailed }) => {
             </a>
           )}
 
-          {/* Strategy: Text Body */}
           {strategy.showText && message.content && (
             <p className="text-[14.5px] leading-relaxed break-words whitespace-pre-wrap">
               {message.content}
             </p>
           )}
 
-          {/* Timestamp & Delivery Status */}
           <div
             className={cn(
               'flex items-center gap-1.5 mt-1 text-[10.5px]',
@@ -264,22 +211,19 @@ export const MessageBubble = memo(({ message, onRetryFailed }) => {
           </div>
         </div>
 
-        {/* Failed Optimistic Retry Bar */}
         {isOptimisticFailed && (
           <div className="flex items-center gap-2 mt-1 text-[11px] text-red-400">
             <span>Failed to send</span>
-            {onRetryFailed && (
-              <button
-                type="button"
-                onClick={() => onRetryFailed(message)}
-                className="underline font-medium hover:text-red-300 cursor-pointer"
-              >
-                Retry
-              </button>
-            )}
             <button
               type="button"
-              onClick={() => removeOptimisticMessage(message.clientMessageId)}
+              onClick={retryFailed}
+              className="underline font-medium hover:text-red-300 cursor-pointer"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={discardFailed}
               className="underline text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               Discard
@@ -287,14 +231,13 @@ export const MessageBubble = memo(({ message, onRetryFailed }) => {
           </div>
         )}
 
-        {/* Reaction Pills */}
         {groupedReactions.length > 0 && !message.isDeleted && (
           <div className="flex flex-wrap gap-1 mt-1">
             {groupedReactions.map((r) => (
               <button
                 key={r.emoji}
                 type="button"
-                onClick={() => handleToggleReaction(r.emoji)}
+                onClick={() => toggleReaction(r.emoji)}
                 className={cn(
                   'px-2 py-0.5 rounded-full text-xs border flex items-center gap-1 transition-colors cursor-pointer',
                   r.reactedByMe

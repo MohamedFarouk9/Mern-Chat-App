@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
-import { MessageCircle, Users, Radio, Sparkles } from 'lucide-react';
+import { MessageCircle, Users, Radio, Sparkles, Search } from 'lucide-react';
 import * as messagingApi from '../services/api/messagingApi';
 import * as notificationApi from '../services/api/notificationApi';
 import { useChatStore } from '../stores/chatStore';
+import { useGuildStore } from '../stores/guildStore';
 import { useNotificationStore } from '../stores/notificationStore';
 import { useUiStore } from '../stores/uiStore';
 import { useSocketEvents } from '../hooks/useSocketEvents';
@@ -14,11 +15,31 @@ import { ChatHeader } from '../components/chat/ChatHeader';
 import { MessageList } from '../components/chat/MessageList';
 import { MessageInput } from '../components/chat/MessageInput';
 import { CircuitBreakerBanner } from '../components/common/CircuitBreakerBanner';
+import { NetworkStatusBanner } from '../components/common/NetworkStatusBanner';
 
-// Lazy-load secondary drawers and modals so main chat shell loads lean and fast
 const FriendsHub = lazy(() =>
   import('../components/social/FriendsHub').then((m) => ({
     default: m.FriendsHub,
+  }))
+);
+const GuildChannelSidebar = lazy(() =>
+  import('../components/guilds/GuildChannelSidebar').then((m) => ({
+    default: m.GuildChannelSidebar,
+  }))
+);
+const GuildChannelView = lazy(() =>
+  import('../components/guilds/GuildChannelView').then((m) => ({
+    default: m.GuildChannelView,
+  }))
+);
+const LiveMediaStage = lazy(() =>
+  import('../components/live/LiveMediaStage').then((m) => ({
+    default: m.LiveMediaStage,
+  }))
+);
+const CommandPalette = lazy(() =>
+  import('../components/common/CommandPalette').then((m) => ({
+    default: m.CommandPalette,
   }))
 );
 const NewChatModal = lazy(() =>
@@ -51,55 +72,82 @@ const DiagnosticsDrawer = lazy(() =>
     default: m.DiagnosticsDrawer,
   }))
 );
+const CreateGuildModal = lazy(() =>
+  import('../components/guilds/CreateGuildModal').then((m) => ({
+    default: m.CreateGuildModal,
+  }))
+);
+const KeyboardShortcutsModal = lazy(() =>
+  import('../components/common/KeyboardShortcutsModal').then((m) => ({
+    default: m.KeyboardShortcutsModal,
+  }))
+);
 
 /**
  * Main Authenticated PulseMesh Workspace Page.
- * Orchestrates React Query server hydration, real-time Socket.IO events,
- * Discord-style layout rail, virtualized messaging, and lazy-loaded drawers.
+ * Orchestrates DMs, Friends Hub, Discord Guilds/Channels, Live Voice/Video/Stage Rooms,
+ * `Ctrl+K` Command Palette, `Ctrl+Shift+D` Diagnostics, and resilience banners.
  */
 export const Chat = () => {
   useSocketEvents();
 
-  const {
-    selectedConv,
-    draftRecipient,
-    setConversations,
-    setMessages,
-  } = useChatStore(
+  const { selectedConv, draftRecipient, setConversations, setMessages } =
+    useChatStore(
+      useShallow((s) => ({
+        selectedConv: s.selectedConv,
+        draftRecipient: s.draftRecipient,
+        setConversations: s.setConversations,
+        setMessages: s.setMessages,
+      }))
+    );
+
+  const { selectedGuildId, channelsByGuild, selectedChannelId } = useGuildStore(
     useShallow((s) => ({
-      selectedConv: s.selectedConv,
-      draftRecipient: s.draftRecipient,
-      setConversations: s.setConversations,
-      setMessages: s.setMessages,
+      selectedGuildId: s.selectedGuildId,
+      channelsByGuild: s.channelsByGuild,
+      selectedChannelId: s.selectedChannelId,
     }))
   );
 
   const setNotifications = useNotificationStore((s) => s.setNotifications);
   const setUnreadCount = useNotificationStore((s) => s.setUnreadCount);
 
-  const { activeNav, setActiveNav, setNewChatModalOpen, toggleDiagnostics } =
-    useUiStore(
-      useShallow((s) => ({
-        activeNav: s.activeNav,
-        setActiveNav: s.setActiveNav,
-        setNewChatModalOpen: s.setNewChatModalOpen,
-        toggleDiagnostics: s.toggleDiagnostics,
-      }))
-    );
+  const {
+    activeNav,
+    setActiveNav,
+    setNewChatModalOpen,
+    toggleDiagnostics,
+    toggleCommandPalette,
+    toggleShortcutsModal,
+  } = useUiStore(
+    useShallow((s) => ({
+      activeNav: s.activeNav,
+      setActiveNav: s.setActiveNav,
+      setNewChatModalOpen: s.setNewChatModalOpen,
+      toggleDiagnostics: s.toggleDiagnostics,
+      toggleCommandPalette: s.toggleCommandPalette,
+      toggleShortcutsModal: s.toggleShortcutsModal,
+    }))
+  );
 
-  // Keyboard shortcut: Ctrl+Shift+D opens Engineering Diagnostics & Audit Drawer
+  // Global keyboard shortcuts: Ctrl+Shift+D (Diagnostics), Ctrl+K (Quick Switcher), Ctrl+/ (Shortcuts)
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'd') {
         e.preventDefault();
         toggleDiagnostics();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        toggleCommandPalette();
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '/') {
+        e.preventDefault();
+        toggleShortcutsModal();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [toggleDiagnostics]);
+  }, [toggleDiagnostics, toggleCommandPalette, toggleShortcutsModal]);
 
-  // Hydrate conversations list via TanStack React Query
   const convsQuery = useQuery({
     queryKey: ['conversations'],
     queryFn: messagingApi.getConversations,
@@ -111,7 +159,6 @@ export const Chat = () => {
     }
   }, [convsQuery.data, setConversations]);
 
-  // Hydrate initial unread notification counter on workspace entry
   const notifsQuery = useQuery({
     queryKey: ['notifications-badge'],
     queryFn: () => notificationApi.getNotifications({ page: 1, limit: 15 }),
@@ -124,7 +171,6 @@ export const Chat = () => {
     }
   }, [notifsQuery.data, setNotifications, setUnreadCount]);
 
-  // Fetch cursor-paginated messages & mark conversation read when selection changes
   const messagesQuery = useQuery({
     queryKey: ['messages', selectedConv?._id],
     queryFn: () =>
@@ -139,16 +185,17 @@ export const Chat = () => {
     }
   }, [messagesQuery.data, selectedConv?._id, setMessages]);
 
-  const handleRetryFailedMessage = (failedMsg) => {
-    window.dispatchEvent(
-      new CustomEvent('pulsemesh:retry-message', { detail: failedMsg })
-    );
-  };
-
+  const activeGuildChannel = (channelsByGuild[selectedGuildId] || []).find(
+    (c) => c._id === selectedChannelId
+  );
+  const isMediaChannel =
+    activeGuildChannel &&
+    (activeGuildChannel.type === 'voice' || activeGuildChannel.type === 'stage');
   const hasActiveChat = Boolean(selectedConv || draftRecipient);
 
   return (
     <div className="flex flex-col h-screen bg-[var(--bg-deep)] overflow-hidden font-sans">
+      <NetworkStatusBanner />
       <CircuitBreakerBanner />
 
       <div className="flex flex-1 min-h-0 overflow-hidden">
@@ -158,6 +205,11 @@ export const Chat = () => {
           <Suspense fallback={<div className="flex-1 bg-[var(--bg-deep)]" />}>
             <FriendsHub />
           </Suspense>
+        ) : activeNav === 'guild' ? (
+          <Suspense fallback={<div className="flex-1 bg-[var(--bg-deep)]" />}>
+            <GuildChannelSidebar />
+            {isMediaChannel ? <LiveMediaStage /> : <GuildChannelView />}
+          </Suspense>
         ) : (
           <>
             <Sidebar isLoading={convsQuery.isLoading} />
@@ -166,10 +218,7 @@ export const Chat = () => {
               {hasActiveChat ? (
                 <>
                   <ChatHeader />
-                  <MessageList
-                    isLoading={messagesQuery.isLoading}
-                    onRetryFailed={handleRetryFailedMessage}
-                  />
+                  <MessageList isLoading={messagesQuery.isLoading} />
                   <MessageInput />
                 </>
               ) : (
@@ -184,12 +233,16 @@ export const Chat = () => {
                     Welcome to PulseMesh
                   </h2>
                   <p className="max-w-md text-sm text-[var(--text-secondary)] mb-6">
-                    Select a direct message, discover friends, or inspect live
-                    system telemetry via{' '}
+                    Pick a direct message, switch to a Guild server on the left,
+                    press{' '}
+                    <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border)] text-xs">
+                      Ctrl+K
+                    </kbd>{' '}
+                    to jump anywhere, or{' '}
                     <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border)] text-xs">
                       Ctrl+Shift+D
-                    </kbd>
-                    .
+                    </kbd>{' '}
+                    for live diagnostics.
                   </p>
 
                   <div className="flex flex-wrap justify-center gap-3">
@@ -203,11 +256,19 @@ export const Chat = () => {
                     </button>
                     <button
                       type="button"
+                      onClick={() => toggleCommandPalette()}
+                      className="btn-secondary flex items-center gap-2 text-xs"
+                    >
+                      <Search size={15} />
+                      Quick Switcher (Ctrl+K)
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setActiveNav('friends')}
                       className="btn-secondary flex items-center gap-2 text-xs"
                     >
                       <Users size={15} />
-                      Open Friends Hub
+                      Friends Hub
                     </button>
                     <button
                       type="button"
@@ -229,9 +290,11 @@ export const Chat = () => {
         )}
       </div>
 
-      {/* Lazy-Loaded Global Modals & Drawers */}
       <Suspense fallback={null}>
+        <CommandPalette />
         <NewChatModal />
+        <CreateGuildModal />
+        <KeyboardShortcutsModal />
         <NotificationsDrawer />
         <ProfileModal />
         <LiveStagePreviewModal />

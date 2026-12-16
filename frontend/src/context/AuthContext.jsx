@@ -1,6 +1,8 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import * as authApi from '../services/api/authApi';
 import { AUDIT_CATEGORIES, logAudit } from '../core/audit/auditLogger';
+import { APP_EVENTS, eventBus } from '../core/events/eventBus';
+import { appStorage, STORAGE_KEYS } from '../core/storage/storageAdapter';
 import { useChatStore } from '../stores/chatStore';
 
 const AuthContext = createContext();
@@ -35,7 +37,7 @@ export const AuthProvider = ({ children }) => {
       const data = await authApi.getProfile();
       setUser(data.profile);
     } catch {
-      localStorage.removeItem('token');
+      appStorage.remove(STORAGE_KEYS.TOKEN);
       setToken(null);
       setUser(null);
     } finally {
@@ -44,7 +46,7 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   useEffect(() => {
-    const storedToken = localStorage.getItem('token');
+    const storedToken = appStorage.get(STORAGE_KEYS.TOKEN);
     if (storedToken) {
       setToken(storedToken);
       verifySession();
@@ -52,14 +54,11 @@ export const AuthProvider = ({ children }) => {
       setLoading(false);
     }
 
-    const handleUnauthorized = () => {
+    return eventBus.on(APP_EVENTS.AUTH_UNAUTHORIZED, () => {
       setToken(null);
       setUser(null);
       useChatStore.getState().resetChatState();
-    };
-
-    window.addEventListener('auth:unauthorized', handleUnauthorized);
-    return () => window.removeEventListener('auth:unauthorized', handleUnauthorized);
+    });
   }, [verifySession]);
 
   const register = async (
@@ -97,7 +96,7 @@ export const AuthProvider = ({ children }) => {
   const login = async (email, password) => {
     try {
       const data = await authApi.login({ email, password });
-      localStorage.setItem('token', data.token);
+      appStorage.set(STORAGE_KEYS.TOKEN, data.token);
       setToken(data.token);
 
       if (data.user) {
@@ -130,7 +129,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = () => {
-    const currentToken = localStorage.getItem('token');
+    const currentToken = appStorage.get(STORAGE_KEYS.TOKEN);
     if (currentToken) {
       authApi.logout().catch(() => {});
     }
@@ -140,7 +139,7 @@ export const AuthProvider = ({ children }) => {
       status: 'info',
       actorId: user?._id,
     });
-    localStorage.removeItem('token');
+    appStorage.remove(STORAGE_KEYS.TOKEN);
     setToken(null);
     setUser(null);
     useChatStore.getState().resetChatState();
