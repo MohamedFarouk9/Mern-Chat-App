@@ -114,6 +114,8 @@ cd frontend; npm test; npm run build
 
 ## Engineering Wiki, Study Guides & Interview Q&A Library
 
+> **New to the codebase?** Start with the [**Complete Codebase Study Plan & File-by-File Explorer**](./docs/CODEBASE-STUDY-PLAN.md) — maps every source, infra, and test file into 7 vertical feature tracks with execution traces and verification commands.
+
 | Quick Technology Guides | Feature Revision & Interview Q&A Docs |
 | :--- | :--- |
 | [01 — Redis Scaling, TTL Presence & Pub/Sub](./docs/guides/01-REDIS-SCALING-AND-PUBSUB.md) | [Feature 01 — Core Security & Modular Monolith](./docs/features/FEATURE-01-CORE-SECURITY-AND-MODULAR-ARCHITECTURE.md) |
